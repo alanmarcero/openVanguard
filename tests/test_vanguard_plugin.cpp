@@ -1,0 +1,228 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+#include "plugin/PluginEditor.h"
+#include "plugin/PluginProcessor.h"
+
+#include <juce_audio_formats/juce_audio_formats.h>
+#include <juce_events/juce_events.h>
+#include <juce_gui_basics/juce_gui_basics.h>
+#include <cmath>
+#include <iostream>
+#include <memory>
+
+namespace
+{
+
+int gFailures = 0;
+
+void check(bool cond, const std::string &msg)
+{
+    if (cond)
+        return;
+    std::cerr << "[FAIL] " << msg << "\n";
+    ++gFailures;
+}
+
+} // namespace
+
+int main()
+{
+    juce::ScopedJuceInitialiser_GUI guiInit;
+
+    const juce::File tmpDir = juce::File::getSpecialLocation(juce::File::tempDirectory)
+                                  .getChildFile("openvanguard_plugintest_" + juce::String(juce::Random::getSystemRandom().nextInt(999999)));
+    tmpDir.createDirectory();
+
+    {
+        vanguard_plugin::ProcessorOptions opts;
+        opts.disableLastSession = true;
+        opts.isolatedDataDir = tmpDir;
+        vanguard_plugin::OpenVanguardProcessor::globalDefaultOptions() = opts;
+
+        auto proc = std::make_unique<vanguard_plugin::OpenVanguardProcessor>(opts);
+        proc->prepareToPlay(48000.0, 512);
+
+        // 1. Startup invariants (SUITE-022, SUITE-035, PostFx bypassed, Analog Unison model = 1 default)
+        check(std::abs(proc->getTailLengthSeconds() - 20.0) < 1e-6, "getTailLengthSeconds() == 20.0 (SUITE-022)");
+        check(!proc->extendedSettings().rt.postFx.enabled, "PostFxRack bypassed by default");
+        check(proc->getNumPrograms() == 128, "Startup Alan M Bank A has 128 programs");
+        check(proc->currentPatchName() == "LD 01A 3-01 Uni", "Startup patch name immediately available in constructor (SUITE-035)");
+        {
+            auto *uModel = proc->apvts().getRawParameterValue(suite::kParamUnisonModel);
+            check(uModel != nullptr && juce::roundToInt(uModel->load()) == 1,
+                  "Analog Unison default model == 1 (Analog 60%)");
+        }
+
+        // 2. SUITE-007: Zero-sample processBlock processes MIDI NoteOn and CC 120!
+        {
+            juce::AudioBuffer<float> emptyBuf(2, 0);
+            juce::MidiBuffer midi;
+            midi.addEvent(juce::MidiMessage::noteOn(1, 60, static_cast<juce::uint8>(110)), 0);
+            proc->processBlock(emptyBuf, midi);
+
+            juce::AudioBuffer<float> audioBuf(2, 256);
+            juce::MidiBuffer noMidi;
+            proc->processBlock(audioBuf, noMidi);
+            const float magAfterZeroBlockNoteOn = audioBuf.getMagnitude(0, 256);
+            check(magAfterZeroBlockNoteOn > 0.005f, "SUITE-007: NoteOn inside 0-sample processBlock triggers voice");
+
+            // Now send CC 120 inside a 0-sample processBlock and verify immediate silence
+            midi.clear();
+            midi.addEvent(juce::MidiMessage::controllerEvent(1, 120, 0), 0);
+            proc->processBlock(emptyBuf, midi);
+            audioBuf.clear();
+            proc->processBlock(audioBuf, noMidi);
+            check(audioBuf.getMagnitude(0, 256) < 1e-6f, "SUITE-007: CC 120 inside 0-sample processBlock silences audio");
+        }
+
+        // 3. Sample-accurate MIDI offset (noteOn at sample 300 of 512 starts at sample 300)
+        {
+            auto p2 = std::make_unique<vanguard_plugin::OpenVanguardProcessor>(opts);
+            p2->prepareToPlay(48000.0, 512);
+            p2->loadInitPatch(); // non-gated clean saw patch
+            p2->apvts().getParameter(vanguard_plugin::pid::kDlyOn)->setValueNotifyingHost(0.0f);
+            p2->apvts().getParameter(vanguard_plugin::pid::kRevOn)->setValueNotifyingHost(0.0f);
+
+            juce::AudioBuffer<float> buf(2, 512);
+            juce::MidiBuffer midi;
+            p2->processBlock(buf, midi);
+            midi.addEvent(juce::MidiMessage::noteOn(1, 69, static_cast<juce::uint8>(115)), 300);
+            p2->processBlock(buf, midi);
+            const float before = buf.getMagnitude(0, 0, 300);
+            const float after = buf.getMagnitude(0, 300, 212);
+            check(before < 1e-6f && after > 1e-3f, "Sample-accurate NoteOn at sample 300 starts at sample 300");
+        }
+
+        // 4. CC 64 Sustain Pedal, CC 123 All Notes Off (releases latched Arp), CC 120 All Sound Off (clears FX tails)
+        {
+            auto p3 = std::make_unique<vanguard_plugin::OpenVanguardProcessor>(opts);
+            p3->prepareToPlay(48000.0, 256);
+            p3->selectBankPatch("vanguard_alan_m", 96); // "ARP Detuned" (Arp ON patch in Alan M Bank A)
+            p3->apvts().getParameter(vanguard_plugin::pid::kArpOn)->setValueNotifyingHost(1.0f);
+            p3->apvts().getParameter(vanguard_plugin::pid::kArpHold)->setValueNotifyingHost(1.0f);
+
+            juce::AudioBuffer<float> buf(2, 256);
+            juce::MidiBuffer midi;
+            midi.addEvent(juce::MidiMessage::noteOn(1, 60, static_cast<juce::uint8>(100)), 0);
+            midi.addEvent(juce::MidiMessage::noteOff(1, 60), 120);
+            for (int b = 0; b < 16; ++b) {
+                p3->processBlock(buf, midi);
+                midi.clear();
+            }
+            check(buf.getMagnitude(0, 256) > 0.005f, "Latched Arp continues playing after physical key release");
+
+            // CC 123 releases latched Arp; CC 120 cuts delay/reverb tail to 0 immediately
+            midi.addEvent(juce::MidiMessage::controllerEvent(1, 123, 0), 0);
+            p3->processBlock(buf, midi);
+            midi.clear();
+            midi.addEvent(juce::MidiMessage::controllerEvent(1, 120, 0), 0);
+            p3->processBlock(buf, midi);
+            midi.clear();
+            p3->processBlock(buf, midi);
+            check(buf.getMagnitude(0, 256) < 1e-6f, "CC 123 + CC 120 clears latched Arp and FX tail immediately");
+        }
+
+        // 5. State save / restore (including 16-bit Left/Right Trancegate bitmasks & Analog Unison)
+        {
+            proc->selectBankPatch("vanguard_alan_m", 5);
+            auto *pMaskL = proc->apvts().getParameter(vanguard_plugin::pid::kGateMaskL);
+            auto *pMaskR = proc->apvts().getParameter(vanguard_plugin::pid::kGateMaskR);
+            auto *pUniOn = proc->apvts().getParameter(suite::kParamUnisonOn);
+            pMaskL->setValueNotifyingHost(pMaskL->convertTo0to1(0xA5C3));
+            pMaskR->setValueNotifyingHost(pMaskR->convertTo0to1(0x3C5A));
+            pUniOn->setValueNotifyingHost(1.0f);
+
+            juce::MemoryBlock state;
+            proc->getStateInformation(state);
+
+            auto restored = std::make_unique<vanguard_plugin::OpenVanguardProcessor>(opts);
+            restored->setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+            const auto snap = restored->snapshotCurrentPatchFromApvts();
+            check(restored->currentPatchIndex() == 5, "setStateInformation restores patch slot index");
+            check(snap.gate.maskL16 == 0xA5C3u && snap.gate.maskR16 == 0x3C5Au,
+                  "setStateInformation losslessly restores 16-bit Left & Right Trancegate bitmasks");
+            check(restored->apvts().getRawParameterValue(suite::kParamUnisonOn)->load() >= 0.5f,
+                  "setStateInformation restores Analog Unison state");
+        }
+
+        // 6. SUITE-040: Drag WAV & Drag MIDI rendering
+        {
+            const auto wavFile = proc->renderPreviewWavFile();
+            check(wavFile.existsAsFile() && wavFile.getSize() > 4096, "renderPreviewWavFile produces valid non-empty .wav (SUITE-040)");
+            juce::WavAudioFormat fmt;
+            std::unique_ptr<juce::AudioFormatReader> rdr(fmt.createReaderFor(wavFile.createInputStream().release(), true));
+            check(rdr != nullptr && rdr->lengthInSamples > 44100, "Rendered preview .wav decodes cleanly");
+            wavFile.deleteFile();
+
+            const auto midFile = proc->renderPatternMidiFile();
+            check(midFile.existsAsFile() && midFile.getSize() > 32, "renderPatternMidiFile produces valid .mid");
+            midFile.deleteFile();
+        }
+
+        // 7. Editor UI Audit: 1180x760 collapsed & 1180x880 expanded, 0 overlaps, 100% tooltips, SUITE-035 & SUITE-039
+        {
+            proc->selectBankPatch("vanguard_alan_m", 0);
+            auto editor = std::make_unique<vanguard_plugin::OpenVanguardEditor>(*proc);
+
+            // SUITE-035: patch button in toolbar must NOT say "Init  v" when patch 0 is "LD 01A 3-01 Uni"
+            bool foundToolbarPatchTitle = false;
+            for (const auto *c : editor->toolbar().getChildren()) {
+                if (const auto *tb = dynamic_cast<const juce::TextButton *>(c)) {
+                    if (tb->getButtonText().contains("LD 01A 3-01 Uni"))
+                        foundToolbarPatchTitle = true;
+                }
+            }
+            check(foundToolbarPatchTitle, "SUITE-035: SuiteToolbar patch title initialized immediately on editor creation");
+
+            editor->setKeyboardVisible(false);
+            check(editor->getWidth() == 1180 && editor->getHeight() == 760,
+                  "Collapsed editor dimensions == 1180 x 760");
+            const auto errCol = editor->runFullEditorAudit();
+            if (errCol.isNotEmpty())
+                std::cerr << "  collapsed audit error: " << errCol << "\n";
+            check(errCol.isEmpty(), "Collapsed 1180x760 UI audit: 0 overlaps and 100% controls have tooltips");
+
+            editor->setKeyboardVisible(true);
+            check(editor->getWidth() == 1180 && editor->getHeight() == 880,
+                  "Expanded editor dimensions == 1180 x 880");
+            const auto errExp = editor->runFullEditorAudit();
+            if (errExp.isNotEmpty())
+                std::cerr << "  expanded audit error: " << errExp << "\n";
+            check(errExp.isEmpty(), "Expanded 1180x880 UI audit: 0 overlaps and 100% controls have tooltips");
+
+            // SUITE-039: Right-click and Alt-click on buttons must NOT toggle or trigger click actions
+            const int patchBefore = proc->currentPatchIndex();
+            for (auto *c : editor->toolbar().getChildren()) {
+                if (auto *tb = dynamic_cast<juce::TextButton *>(c)) {
+                    if (tb->getTitle() == "Next Patch") {
+                        auto *comp = static_cast<juce::Component *>(tb);
+                        const auto now = juce::Time::getCurrentTime();
+                        const juce::Point<float> pt(4.0f, 4.0f);
+                        comp->mouseDown(juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), pt,
+                                                         juce::ModifierKeys(juce::ModifierKeys::rightButtonModifier),
+                                                         1.0f, 0.0f, 0.0f, 0.0f, 0.0f, comp, comp, now, pt, now, 1, false));
+                        comp->mouseUp(juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), pt,
+                                                       juce::ModifierKeys(juce::ModifierKeys::rightButtonModifier),
+                                                       1.0f, 0.0f, 0.0f, 0.0f, 0.0f, comp, comp, now, pt, now, 1, false));
+                        comp->mouseDown(juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), pt,
+                                                         juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::altModifier),
+                                                         1.0f, 0.0f, 0.0f, 0.0f, 0.0f, comp, comp, now, pt, now, 1, false));
+                        comp->mouseUp(juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), pt,
+                                                       juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::altModifier),
+                                                       1.0f, 0.0f, 0.0f, 0.0f, 0.0f, comp, comp, now, pt, now, 1, false));
+                    }
+                }
+            }
+            juce::PopupMenu::dismissAllActiveMenus();
+            check(proc->currentPatchIndex() == patchBefore, "SUITE-039: Right-click and Alt-click do not fire toolbar buttons");
+        }
+    }
+
+    tmpDir.deleteRecursively();
+
+    if (gFailures == 0) {
+        std::cout << "[PASS] test_vanguard_plugin: all SUITE-* invariants, MIDI, state save/restore, WAV/MIDI drag, and 1180x760/880 UI audits passed!\n";
+        return 0;
+    }
+    std::cerr << "[FAIL] test_vanguard_plugin failed with " << gFailures << " error(s).\n";
+    return 1;
+}
