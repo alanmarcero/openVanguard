@@ -124,23 +124,30 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout
     };
     auto pctAttr = [parseNum](float maxVal = 1.0f) {
         return juce::AudioParameterFloatAttributes()
-            .withStringFromValueFunction([](float v, int) { return juce::String(juce::roundToInt(v * 100.0f)) + "%"; })
+            .withStringFromValueFunction([](float v, int) {
+                const float pct = v * 100.0f;
+                return (std::abs(pct - std::round(pct)) < 0.05f
+                            ? juce::String(juce::roundToInt(pct))
+                            : juce::String(pct, 1))
+                     + "%";
+            })
             .withValueFromStringFunction([parseNum, maxVal](const juce::String &s) {
-                const float raw = parseNum(s);
-                const float val = (s.containsChar('%') || std::abs(raw) > maxVal) ? (raw * 0.01f) : raw;
-                return std::clamp(val, 0.0f, maxVal);
+                return std::clamp(parseNum(s) * 0.01f, 0.0f, maxVal);
             });
     };
     auto bipAttr = [parseNum]() {
         return juce::AudioParameterFloatAttributes()
             .withStringFromValueFunction([](float v, int) {
-                const int pct = juce::roundToInt(v * 100.0f);
-                return (pct > 0 ? "+" : "") + juce::String(pct) + "%";
+                const float pct = (std::abs(v) < 0.0005f) ? 0.0f : (v * 100.0f);
+                const juce::String sign = (pct > 0.05f) ? "+" : "";
+                return sign
+                     + (std::abs(pct - std::round(pct)) < 0.05f
+                            ? juce::String(juce::roundToInt(pct))
+                            : juce::String(pct, 1))
+                     + "%";
             })
             .withValueFromStringFunction([parseNum](const juce::String &s) {
-                const float raw = parseNum(s);
-                const float val = (s.containsChar('%') || std::abs(raw) > 1.0f) ? (raw * 0.01f) : raw;
-                return std::clamp(val, -1.0f, 1.0f);
+                return std::clamp(parseNum(s) * 0.01f, -1.0f, 1.0f);
             });
     };
     auto envTimeAttr = [parseNum](float minSec, float maxSec) {
@@ -148,10 +155,16 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout
             .withStringFromValueFunction([minSec, maxSec](float v, int) {
                 const float p = std::clamp(v, 0.0f, 1.0f);
                 const float sec = minSec + (maxSec - minSec) * (p * p * p);
+                if (p > 0.0005f && (sec - minSec) < 0.00005f)
+                    return juce::String(sec * 1000.0f, 5) + " ms";
+                if (sec < 0.01f) {
+                    const float ms = sec * 1000.0f;
+                    return juce::String(ms, std::abs(ms * 100.0f - std::round(ms * 100.0f)) < 0.05f ? 2 : 3) + " ms";
+                }
                 if (sec < 0.1f)
-                    return juce::String(sec * 1000.0f, 1) + " ms";
+                    return juce::String(sec * 1000.0f, 2) + " ms";
                 if (sec < 1.0f)
-                    return juce::String(juce::roundToInt(sec * 1000.0f)) + " ms";
+                    return juce::String(sec * 1000.0f, 1) + " ms";
                 return juce::String(sec, 2) + " s";
             })
             .withValueFromStringFunction([parseNum, minSec, maxSec](const juce::String &s) {
@@ -172,6 +185,8 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout
             if (juce::String(nameFn(i)).trim().toLowerCase() == t)
                 return i;
         }
+        if (t.isNotEmpty() && t.containsOnly("0123456789-+"))
+            return std::clamp(t.getIntValue(), lo, hi);
         for (int i = lo; i <= hi; ++i) {
             if (juce::String(nameFn(i)).toLowerCase().contains(t) && t.length() >= 2)
                 return i;
@@ -277,12 +292,20 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout
         juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), init.glideTime,
         juce::AudioParameterFloatAttributes()
             .withStringFromValueFunction([](float v, int) {
-                if (v <= 0.002f)
+                if (v <= 0.0005f)
                     return juce::String("Off");
                 const float sec = 0.004f + 1.25f * v * v;
+                if (v > 0.0005f && (sec - 0.004f) < 0.00005f)
+                    return juce::String(sec * 1000.0f, 5) + " ms";
+                if (sec < 0.01f) {
+                    const float ms = sec * 1000.0f;
+                    return juce::String(ms, std::abs(ms * 100.0f - std::round(ms * 100.0f)) < 0.05f ? 2 : 3) + " ms";
+                }
+                if (sec < 0.1f)
+                    return juce::String(sec * 1000.0f, 2) + " ms";
                 if (sec < 1.0f)
-                    return juce::String(juce::roundToInt(sec * 1000.0f)) + " ms";
-                return juce::String(sec, 2) + " s";
+                    return juce::String(sec * 1000.0f, 1) + " ms";
+                return juce::String(sec, 3) + " s";
             })
             .withValueFromStringFunction([parseNum](const juce::String &s) {
                 const auto low = s.trim().toLowerCase();
@@ -338,7 +361,10 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout
             .withStringFromValueFunction([](float v, int) {
                 if (v >= 1000.0f)
                     return juce::String(v * 0.001f, 2) + " kHz";
-                return juce::String(juce::roundToInt(v)) + " Hz";
+                return (std::abs(v - std::round(v)) < 0.05f
+                            ? juce::String(juce::roundToInt(v))
+                            : juce::String(v, 1))
+                     + " Hz";
             })
             .withValueFromStringFunction([parseNum](const juce::String &s) {
                 const auto low = s.trim().toLowerCase();
@@ -395,7 +421,7 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout
             juce::AudioParameterFloatAttributes()
                 .withStringFromValueFunction([](float v, int) {
                     const float hz = 0.05f * std::pow(1200.0f, std::clamp(v, 0.0f, 1.0f));
-                    return juce::String(hz, hz < 10.0f ? 2 : 1) + " Hz";
+                    return juce::String(hz, hz < 1.0f ? 3 : (hz < 10.0f ? 2 : 1)) + " Hz";
                 })
                 .withValueFromStringFunction([parseNum](const juce::String &s) {
                     const float hz = std::clamp(parseNum(s), 0.05f, 60.0f);
@@ -455,9 +481,7 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout
         juce::AudioParameterFloatAttributes()
             .withStringFromValueFunction([](float v, int) { return juce::String(juce::roundToInt(v * 100.0f)) + "%"; })
             .withValueFromStringFunction([parseNum](const juce::String &s) {
-                const float raw = parseNum(s);
-                const float val = (s.containsChar('%') || raw > 1.0f) ? (raw * 0.01f) : raw;
-                return std::clamp(val, 0.25f, 1.0f);
+                return std::clamp(parseNum(s) * 0.01f, 0.25f, 1.0f);
             })));
 
     grpPerf->addChild(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{pid::kGateOn, 1}, "Trancegate On", init.gate.on));
@@ -514,9 +538,13 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout
     grpFx->addChild(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{pid::kAmpPan, 1}, "Amp Pan", juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), init.amp.pan,
         juce::AudioParameterFloatAttributes()
             .withStringFromValueFunction([](float v, int) {
-                const int p = juce::roundToInt((v - 0.5f) * 200.0f);
-                if (p == 0) return juce::String("C");
-                return (p < 0) ? (juce::String(-p) + "L") : (juce::String(p) + "R");
+                const float p = (v - 0.5f) * 200.0f;
+                if (std::abs(p) < 0.05f) return juce::String("C");
+                const float mag = std::abs(p);
+                const juce::String num = (std::abs(mag - std::round(mag)) < 0.05f)
+                    ? juce::String(juce::roundToInt(mag))
+                    : juce::String(mag, 1);
+                return num + (p < 0.0f ? "L" : "R");
             })
             .withValueFromStringFunction([parseNum](const juce::String &s) {
                 const auto up = s.trim().toUpperCase();
@@ -524,7 +552,6 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout
                 const float mag = parseNum(up);
                 if (up.endsWithChar('L')) return std::clamp(0.5f - std::abs(mag) / 200.0f, 0.0f, 1.0f);
                 if (up.endsWithChar('R')) return std::clamp(0.5f + std::abs(mag) / 200.0f, 0.0f, 1.0f);
-                if (up.containsChar('%')) return std::clamp(mag * 0.01f, 0.0f, 1.0f);
                 return std::clamp(0.5f + mag / 200.0f, 0.0f, 1.0f);
             })));
     grpFx->addChild(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{pid::kAmpSpread, 1}, "Stereo Spread", juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), init.amp.spread, pctAttr()));
@@ -561,11 +588,19 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout
     grpFx->addChild(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{pid::kRevLush, 1}, "Reverb Lush Hall", init.reverb.lushHall));
     grpFx->addChild(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{pid::kRevPreDelay, 1}, "Reverb Pre-Delay", juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), init.reverb.preDelay,
         juce::AudioParameterFloatAttributes()
-            .withStringFromValueFunction([](float v, int) { return juce::String(juce::roundToInt(v * 110.0f)) + " ms"; })
+            .withStringFromValueFunction([](float v, int) {
+                const float ms = v * 110.0f;
+                return (std::abs(ms - std::round(ms)) < 0.04f
+                            ? juce::String(juce::roundToInt(ms))
+                            : juce::String(ms, 1))
+                     + " ms";
+            })
             .withValueFromStringFunction([parseNum](const juce::String &s) {
-                const float raw = parseNum(s);
-                if (s.containsChar('%')) return std::clamp(raw * 0.01f, 0.0f, 1.0f);
-                return std::clamp((raw > 1.0f || s.toLowerCase().contains("ms")) ? (raw / 110.0f) : raw, 0.0f, 1.0f);
+                const auto low = s.trim().toLowerCase();
+                const float raw = parseNum(low);
+                if (low.containsChar('%')) return std::clamp(raw * 0.01f, 0.0f, 1.0f);
+                if (low.containsChar('s') && !low.contains("ms")) return std::clamp((raw * 1000.0f) / 110.0f, 0.0f, 1.0f);
+                return std::clamp(raw / 110.0f, 0.0f, 1.0f);
             })));
     grpFx->addChild(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{pid::kRevSize, 1}, "Reverb Room Size", juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), init.reverb.roomSize, pctAttr()));
     grpFx->addChild(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{pid::kRevDamp, 1}, "Reverb Damping", juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), init.reverb.damp, pctAttr()));

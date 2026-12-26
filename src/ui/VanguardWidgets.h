@@ -124,8 +124,8 @@ public:
     {
         if (param_ == nullptr)
             return;
-        const float n = param_->getValue();
-        const juce::String txt = param_->getCurrentValueAsText();
+        const float n = std::clamp(param_->convertTo0to1(proc_.midiCc().valueFor(paramId_)), 0.0f, 1.0f);
+        const juce::String txt = proc_.midiCc().formattedValueFor(paramId_);
         const int cc = proc_.midiCc().assignment(paramId_);
         const bool lck = proc_.midiCc().isLocked(paramId_);
         if (std::abs(n - norm_) > 0.0005f || txt != valueText_ || cc != assignedCc_ || lck != locked_) {
@@ -322,9 +322,7 @@ private:
     {
         if (param_ == nullptr || proc_.midiCc().isLocked(paramId_))
             return;
-        param_->beginChangeGesture();
-        param_->setValueNotifyingHost(param_->getDefaultValue());
-        param_->endChangeGesture();
+        proc_.midiCc().resetParamToDefault(paramId_);
         if (hooks_.onUndoPush)
             hooks_.onUndoPush(paramId_ + "_rst");
         syncFromParam();
@@ -396,7 +394,7 @@ public:
     {
         if (param_ == nullptr)
             return;
-        const bool on = param_->getValue() >= 0.5f;
+        const bool on = proc_.midiCc().valueFor(paramId_) >= 0.5f;
         if (getToggleState() != on)
             setToggleState(on, juce::dontSendNotification);
     }
@@ -545,7 +543,7 @@ public:
     {
         if (param_ == nullptr)
             return;
-        const int plain = juce::roundToInt(param_->convertFrom0to1(param_->getValue()));
+        const int plain = juce::roundToInt(proc_.midiCc().valueFor(paramId_));
         const int targetId = (plain - indexOffset_) + 1;
         if (getSelectedId() != targetId) {
             suppressChange_ = true;

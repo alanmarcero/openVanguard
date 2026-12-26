@@ -8,6 +8,7 @@
 #include <cmath>
 #include <iostream>
 #include <memory>
+#include <thread>
 
 namespace
 {
@@ -391,6 +392,196 @@ int main()
                   "exportUserBanksZip packages user banks and patch-db.json");
             proc->renameUserBank(createdBankId, "Trance Vault Renamed");
             proc->deleteUserBank(proc->currentBankId());
+        }
+
+        // 10. Wave 3: 100% All-Parameter getValueForText(getText(norm)) 1-Step Round-Trip + Bare Unitless Inputs
+        {
+            int roundTripFailures = 0;
+            for (auto *rawP : proc->getParameters()) {
+                auto *rp = dynamic_cast<juce::RangedAudioParameter *>(rawP);
+                if (rp == nullptr)
+                    continue;
+                const auto rng = rp->getNormalisableRange();
+                const float zeroOrUnityNorm = (rng.start < 0.0f && rng.end > 0.0f)
+                    ? std::clamp(rp->convertTo0to1(0.0f), 0.0f, 1.0f)
+                    : 0.5f;
+                const float probes[5] = {0.0f, rp->getDefaultValue(), 0.5f, zeroOrUnityNorm, 1.0f};
+
+                float stepTolNorm = 0.0015f;
+                if (dynamic_cast<juce::AudioParameterBool *>(rp) != nullptr) {
+                    stepTolNorm = 0.01f;
+                } else if (auto *ch = dynamic_cast<juce::AudioParameterChoice *>(rp)) {
+                    stepTolNorm = 0.5f / static_cast<float>(std::max(1, ch->choices.size() - 1));
+                } else if (auto *ip = dynamic_cast<juce::AudioParameterInt *>(rp)) {
+                    const auto ir = ip->getRange();
+                    stepTolNorm = 1.001f / static_cast<float>(std::max(1, ir.getEnd() - ir.getStart()));
+                } else if (rng.interval > 0.0f && rng.skew == 1.0f) {
+                    const float steps = std::round((rng.end - rng.start) / rng.interval);
+                    if (steps >= 1.0f && steps <= 2500.0f)
+                        stepTolNorm = 1.001f / steps;
+                }
+
+                for (float probe : probes) {
+                    const float snappedPlain = rng.snapToLegalValue(rng.convertFrom0to1(std::clamp(probe, 0.0f, 1.0f)));
+                    const float snappedNorm = std::clamp(rng.convertTo0to1(snappedPlain), 0.0f, 1.0f);
+                    const juce::String txt = rp->getText(snappedNorm, 64);
+                    const float parsedNorm = MidiCcMapping::parseParameterTextToNormalized(*rp, txt);
+                    const float parsedSnapped = std::clamp(
+                        rng.convertTo0to1(rng.snapToLegalValue(rng.convertFrom0to1(parsedNorm))), 0.0f, 1.0f);
+                    if (!std::isfinite(parsedNorm) || std::abs(parsedSnapped - snappedNorm) > stepTolNorm + 1e-5f) {
+                        std::cerr << "  round-trip mismatch on " << rp->paramID
+                                  << " probe=" << snappedNorm << " txt='" << txt
+                                  << "' parsed=" << parsedSnapped << " tol=" << stepTolNorm << "\n";
+                        ++roundTripFailures;
+                    }
+                }
+            }
+            check(roundTripFailures == 0, "Wave 3: 100% of openVanguard parameters round-trip within 1 quantized step");
+
+            // Bare unitless musical inputs ("0", "-6", "+12", "50", "C", "440", "1")
+            check(proc->midiCc().applyTextValue(vanguard_plugin::pid::kMasterVolDb, "-6")
+                  && std::abs(proc->masterVolumeDb() - (-6.0f)) < 0.05f,
+                  "Bare '-6' on master_vol_db sets -6.0 dB");
+            check(proc->midiCc().applyTextValue(vanguard_plugin::pid::kMasterVolDb, "0")
+                  && std::abs(proc->masterVolumeDb() - 0.0f) < 0.05f,
+                  "Bare '0' on master_vol_db sets 0.0 dB unity");
+            check(proc->midiCc().applyTextValue(vanguard_plugin::pid::kOscSemi[0], "+12")
+                  && proc->midiCc().formattedValueFor(vanguard_plugin::pid::kOscSemi[0]) == "+12 st",
+                  "Bare '+12' on osc1_semi sets +12 st");
+            check(proc->midiCc().applyTextValue(vanguard_plugin::pid::kOscSemi[0], "0")
+                  && proc->midiCc().formattedValueFor(vanguard_plugin::pid::kOscSemi[0]) == "0 st",
+                  "Bare '0' on osc1_semi sets 0 st");
+            check(proc->midiCc().applyTextValue(vanguard_plugin::pid::kEnv1Cutoff, "0")
+                  && proc->midiCc().formattedValueFor(vanguard_plugin::pid::kEnv1Cutoff) == "0%",
+                  "Bare '0' on bipolar env1_cutoff sets center 0%");
+            check(proc->midiCc().applyTextValue(vanguard_plugin::pid::kFltReso, "50")
+                  && proc->midiCc().formattedValueFor(vanguard_plugin::pid::kFltReso) == "50%",
+                  "Bare '50' on flt_reso sets 50%");
+            check(proc->midiCc().applyTextValue(vanguard_plugin::pid::kFltReso, "1")
+                  && proc->midiCc().formattedValueFor(vanguard_plugin::pid::kFltReso) == "1%",
+                  "Bare '1' on flt_reso sets 1% (never 100%)");
+            check(proc->midiCc().applyTextValue(vanguard_plugin::pid::kAmpPan, "C")
+                  && proc->midiCc().formattedValueFor(vanguard_plugin::pid::kAmpPan) == "C",
+                  "Bare 'C' on amp_pan sets Center");
+            check(proc->midiCc().applyTextValue(vanguard_plugin::pid::kFltCutoff, "440")
+                  && proc->midiCc().formattedValueFor(vanguard_plugin::pid::kFltCutoff) == "440 Hz",
+                  "Bare '440' on flt_cutoff sets 440 Hz");
+            check(proc->midiCc().applyTextValue(vanguard_plugin::pid::kRevPreDelay, "1")
+                  && proc->midiCc().formattedValueFor(vanguard_plugin::pid::kRevPreDelay) == "1 ms",
+                  "Bare '1' on rev_predelay sets 1 ms (never 110 ms)");
+
+            // 11. Wave 3: "Reset to Default" clears active MIDI CC override even when host parameter == default
+            auto *cutParam = dynamic_cast<juce::RangedAudioParameter *>(
+                proc->apvts().getParameter(vanguard_plugin::pid::kFltCutoff));
+            check(cutParam != nullptr, "flt_cutoff ranged parameter exists");
+            if (cutParam != nullptr) {
+                const float defNorm = cutParam->getDefaultValue();
+                const float defPlain = cutParam->convertFrom0to1(defNorm);
+                cutParam->setValueNotifyingHost(defNorm);
+                proc->midiCc().assignCc(vanguard_plugin::pid::kFltCutoff, 74);
+                proc->midiCc().applyCc(74, 127);
+                check(std::abs(proc->midiCc().valueFor(vanguard_plugin::pid::kFltCutoff) - defPlain) > 100.0f,
+                      "CC 74 overrides flt_cutoff while host value remains at default");
+                const auto revBefore = proc->midiCc().revision();
+                proc->midiCc().resetParamToDefault(vanguard_plugin::pid::kFltCutoff);
+                check(std::abs(proc->midiCc().valueFor(vanguard_plugin::pid::kFltCutoff) - defPlain) < 0.5f
+                      && proc->midiCc().revision() != revBefore,
+                      "resetParamToDefault clears live MIDI CC override even when host value already equals default");
+
+                // Also verify RackKnob double-click clears active MIDI CC override when host == default
+                proc->midiCc().applyCc(74, 5);
+                check(std::abs(proc->midiCc().valueFor(vanguard_plugin::pid::kFltCutoff) - defPlain) > 100.0f,
+                      "CC 74 re-overrides flt_cutoff before RackKnob double-click");
+                vanguard_ui::RackKnob testKnob(*proc, vanguard_plugin::pid::kFltCutoff, "CUTOFF", "Cutoff", {});
+                testKnob.setBounds(0, 0, 56, 68);
+                const auto ms = juce::Desktop::getInstance().getMainMouseSource();
+                const juce::MouseEvent dblEv(ms, {28.0f, 34.0f}, juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier),
+                                             1.0f, 0.0f, 0.0f, 0.0f, 0.0f, &testKnob, &testKnob,
+                                             juce::Time::getCurrentTime(), {28.0f, 34.0f}, juce::Time::getCurrentTime(), 2, false);
+                testKnob.mouseDoubleClick(dblEv);
+                check(std::abs(proc->midiCc().valueFor(vanguard_plugin::pid::kFltCutoff) - defPlain) < 0.5f,
+                      "RackKnob double-click clears live MIDI CC override when host value already equals default");
+                proc->midiCc().assignCc(vanguard_plugin::pid::kFltCutoff, -1);
+            }
+
+            // 12. Wave 3: Adversarial Patch/Bank Names, Filename Sanitization & PatchBrowser 0-result + Esc Clear
+            proc->createUserBank(": * ? \" /");
+            const auto advBankId = proc->currentBankId();
+            check(advBankId != "vanguard_alan_m", "Punctuation-only bank name sanitizes to valid non-empty .fxb file");
+            proc->savePatchToUserBank("   ", "Lead", false, advBankId);
+            check(proc->currentPatchName().trim().isNotEmpty(), "Whitespace-only patch save preserves non-empty patch name");
+            const juce::String longAdvName = "Lead / Bass : * ? \"A>B\" 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_64CH";
+            proc->savePatchToUserBank(longAdvName, "Lead", true, advBankId);
+            check(proc->currentPatchName().length() <= 27 && proc->currentPatchName().isNotEmpty(),
+                  "64-char punctuation-heavy patch name truncates cleanly to Vanguard 27-char limit");
+            const auto stemCheck = suite::WavDragButton::sanitizeExportStem(": * ? \" / ... ", "Fallback_Stem");
+            check(stemCheck == "Fallback_Stem", "sanitizeExportStem falls back cleanly on punctuation/dot-only input");
+            juce::AudioBuffer<float> tinyWav(2, 64);
+            tinyWav.clear();
+            const auto sanitizedWav = suite::WavDragButton::writeTempWav(longAdvName, tinyWav, 48000.0);
+            check(sanitizedWav.existsAsFile() && !sanitizedWav.getFileName().startsWithChar('.'),
+                  "WavDragButton::writeTempWav sanitizes punctuation-heavy patch name");
+            sanitizedWav.deleteFile();
+            proc->deleteUserBank(advBankId);
+
+            auto edWave3 = std::make_unique<vanguard_plugin::OpenVanguardEditor>(*proc);
+            edWave3->openPatchBrowser();
+            auto *pb = edWave3->patchBrowser();
+            check(pb != nullptr && edWave3->isPatchBrowserOpen(), "PatchBrowser opens for search & Esc test");
+            if (pb != nullptr) {
+                pb->setSearchText("__no_such_vanguard_patch_xyz__");
+                check(pb->filteredPatches().empty(), "Adversarial search query yields 0 matching patches cleanly");
+                check(pb->keyPressed(juce::KeyPress(juce::KeyPress::escapeKey)),
+                      "First Esc keyPressed handled by PatchBrowserComponent");
+                check(edWave3->isPatchBrowserOpen() && pb->searchText().isEmpty() && !pb->filteredPatches().empty(),
+                      "First Esc clears non-empty search query and restores patch list without closing browser");
+                check(pb->keyPressed(juce::KeyPress(juce::KeyPress::escapeKey)) && !edWave3->isPatchBrowserOpen(),
+                      "Second Esc with empty search query closes PatchBrowserComponent");
+            }
+
+            // 13. Wave 3: Concurrent processBlock + MIDI Note/CC Automation + Rapid 0.5x..2.0x Resize & Overlay Stress
+            std::atomic<bool> stopAudio{false};
+            std::atomic<bool> audioFinite{true};
+            std::thread audioThread([&]() {
+                juce::AudioBuffer<float> abuf(2, 128);
+                int step = 0;
+                while (!stopAudio.load(std::memory_order_relaxed)) {
+                    juce::MidiBuffer midi;
+                    if (step % 6 == 0)
+                        midi.addEvent(juce::MidiMessage::noteOn(1, 48 + (step % 24), static_cast<juce::uint8>(100)), 0);
+                    if (step % 6 == 3)
+                        midi.addEvent(juce::MidiMessage::noteOff(1, 48 + ((step - 3) % 24)), 64);
+                    midi.addEvent(juce::MidiMessage::controllerEvent(1, 1, (step * 11) & 127), 16);
+                    midi.addEvent(juce::MidiMessage::controllerEvent(1, 74, (step * 17) & 127), 32);
+                    abuf.clear();
+                    proc->processBlock(abuf, midi);
+                    for (int ch = 0; ch < 2; ++ch) {
+                        const float *d = abuf.getReadPointer(ch);
+                        for (int i = 0; i < 128; ++i) {
+                            if (!std::isfinite(d[i]))
+                                audioFinite.store(false, std::memory_order_relaxed);
+                        }
+                    }
+                    ++step;
+                }
+            });
+
+            static constexpr float kScales[] = {0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f, 0.85f, 1.0f};
+            for (int iter = 0; iter < 3; ++iter) {
+                for (float sc : kScales) {
+                    edWave3->setZoomScale(sc);
+                    edWave3->setKeyboardVisible((iter % 2) == 0);
+                    edWave3->openPatchBrowser();
+                    edWave3->refreshFromProcessorNow();
+                    edWave3->closePatchBrowser();
+                    edWave3->openSettingsDialog();
+                    edWave3->setSettingsTabIndex(iter % 4);
+                    edWave3->closeSettingsDialog();
+                }
+            }
+            stopAudio.store(true, std::memory_order_relaxed);
+            audioThread.join();
+            check(audioFinite.load(), "Concurrent processBlock + MIDI/CC + rapid 0.5x..2.0x resize/overlay stress produces 100% finite audio");
         }
     }
 

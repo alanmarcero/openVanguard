@@ -738,7 +738,7 @@ void OpenVanguardProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce:
         activePatch.amp.spread = std::clamp(activePatch.amp.spread + rtCfg.voiceSpread * 0.5f, 0.0f, 1.0f);
     engine_.setPatch(activePatch);
 
-    const auto uniSuite = unisonRefs_.read();
+    const auto uniSuite = unisonRefs_.readWithCc(midiCc_);
     vanguard::VanguardEngine::UnisonParams engUni;
     engUni.enabled = uniSuite.enabled;
     engUni.model = uniSuite.model;
@@ -1437,13 +1437,13 @@ bool OpenVanguardProcessor::exportUserBanksZip(const juce::File &zipFile) const
             if (b.kind != suite::BankKind::User || b.patches.empty())
                 continue;
             const auto bytes = vanguard::writeVanguardFxb(b.patches);
-            memFiles.emplace_back("UserBanks/" + juce::File::createLegalFileName(b.name) + ".fxb",
+            memFiles.emplace_back("UserBanks/" + suite::WavDragButton::sanitizeExportStem(b.name, "User_Bank") + ".fxb",
                                   juce::MemoryBlock(bytes.data(), bytes.size()));
         }
         if (memFiles.empty()) {
             const auto curPatch = snapshotCurrentPatchFromApvts();
             const auto bytes = vanguard::writeVanguardFxp(curPatch);
-            memFiles.emplace_back("UserBanks/" + juce::File::createLegalFileName(juce::String(curPatch.name)) + ".fxp",
+            memFiles.emplace_back("UserBanks/" + suite::WavDragButton::sanitizeExportStem(juce::String(curPatch.name), "Vanguard_Patch") + ".fxp",
                                   juce::MemoryBlock(bytes.data(), bytes.size()));
         }
     }
@@ -1626,12 +1626,12 @@ void OpenVanguardProcessor::savePatchToUserBank(const juce::String &patchName,
 
 void OpenVanguardProcessor::createUserBank(const juce::String &bankName)
 {
-    const auto clean = bankName.trim().isEmpty() ? juce::String("User Bank") : bankName.trim();
+    const auto stem = suite::WavDragButton::sanitizeExportStem(bankName, "User Bank");
     const auto root = userBanksRoot();
     root.createDirectory();
-    auto dst = root.getChildFile(juce::File::createLegalFileName(clean) + ".fxb");
+    auto dst = root.getChildFile(stem + ".fxb");
     if (dst.existsAsFile())
-        dst = root.getNonexistentChildFile(juce::File::createLegalFileName(clean), ".fxb", true);
+        dst = root.getNonexistentChildFile(stem, ".fxb", true);
 
     std::vector<vanguard::VanguardPatch> starter;
     auto initP = vanguard::VanguardPatch::makeInit();
@@ -1672,7 +1672,7 @@ void OpenVanguardProcessor::renameUserBank(const juce::String &bankId, const juc
 
     const auto root = oldFile.existsAsFile() ? oldFile.getParentDirectory() : userBanksRoot();
     root.createDirectory();
-    const auto newFile = root.getChildFile(juce::File::createLegalFileName(clean) + ".fxb");
+    const auto newFile = root.getChildFile(suite::WavDragButton::sanitizeExportStem(clean, "User Bank") + ".fxb");
     const auto bytes = vanguard::writeVanguardFxb(patches);
     if (newFile.replaceWithData(bytes.data(), bytes.size()) && oldFile.existsAsFile() && oldFile != newFile)
         oldFile.deleteFile();
@@ -1704,9 +1704,10 @@ void OpenVanguardProcessor::duplicateUserBank(const juce::String &bankId)
 
     const auto root = userBanksRoot();
     root.createDirectory();
-    auto dst = root.getChildFile(juce::File::createLegalFileName(baseName) + ".fxb");
+    const auto stem = suite::WavDragButton::sanitizeExportStem(baseName, "User Bank Copy");
+    auto dst = root.getChildFile(stem + ".fxb");
     if (dst.existsAsFile())
-        dst = root.getNonexistentChildFile(juce::File::createLegalFileName(baseName), ".fxb", true);
+        dst = root.getNonexistentChildFile(stem, ".fxb", true);
 
     const auto bytes = vanguard::writeVanguardFxb(patches);
     dst.replaceWithData(bytes.data(), bytes.size());
@@ -1866,7 +1867,7 @@ juce::File OpenVanguardProcessor::renderPreviewWavFile()
     previewEng.setHostTransport(138.0, true, 0.0);
     previewEng.setPatch(snapshotCurrentPatchFromApvts());
 
-    const auto uniSuite = unisonRefs_.read();
+    const auto uniSuite = unisonRefs_.readWithCc(midiCc_);
     vanguard::VanguardEngine::UnisonParams engUni;
     engUni.enabled = uniSuite.enabled;
     engUni.model = uniSuite.model;

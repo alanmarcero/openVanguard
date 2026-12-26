@@ -41,6 +41,7 @@ public:
 
     vanguard_ui::VanguardPanel &panel() noexcept { return *panel_; }
     suite::SuiteToolbar &toolbar() noexcept { return *toolbar_; }
+    suite::PatchBrowserComponent *patchBrowser() noexcept { return patchBrowser_.get(); }
 
     // Full recursive UI control bounds, overlap, and tooltip verification (toolbar + panel).
     juce::String runFullEditorAudit() const;
