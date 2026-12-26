@@ -6,6 +6,7 @@
 #include "dsp/VanguardOscillator.h"
 #include "dsp/VanguardPatch.h"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 
