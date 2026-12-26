@@ -841,8 +841,23 @@ void OpenVanguardProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce:
 void OpenVanguardProcessor::processBlockBypassed(juce::AudioBuffer<float> &buffer, juce::MidiBuffer &midiMessages)
 {
     juce::ScopedNoDenormals noDenormals;
+    juce::ignoreUnused(midiMessages);
     buffer.clear();
-    midiMessages.clear();
+
+    UiCmd cmd;
+    bool stateChanged = !bypassReleased_;
+    while (uiQueue_.pop(cmd)) {
+        if (cmd.type == UiCmd::Type::PitchBend) {
+            rtPitchBend14_ = std::clamp(static_cast<int>(cmd.v16), 0, 16383);
+            engine_.setPitchBend((static_cast<float>(rtPitchBend14_) - 8192.0f) / 8192.0f);
+            stateChanged = true;
+        } else if (cmd.type == UiCmd::Type::ModWheel) {
+            rtModWheel7_ = std::clamp(static_cast<int>(cmd.a), 0, 127);
+            engine_.setModWheel(static_cast<float>(rtModWheel7_) / 127.0f);
+            stateChanged = true;
+        }
+    }
+
     if (!bypassReleased_) {
         bypassReleased_ = true;
         rtHeldLo_ = 0u;
@@ -851,13 +866,14 @@ void OpenVanguardProcessor::processBlockBypassed(juce::AudioBuffer<float> &buffe
         engine_.allSoundOff();
         postFx_.reset();
         limiter_.reset();
-        if (!showcaseFrozen_.load(std::memory_order_relaxed)) {
-            UiTelemetrySnapshot snap{};
-            snap.engine = engine_.telemetry();
-            snap.pitchBend14 = rtPitchBend14_;
-            snap.modWheel7 = rtModWheel7_;
-            telemetryBuf_.publish(snap);
-        }
+    }
+
+    if (stateChanged && !showcaseFrozen_.load(std::memory_order_relaxed)) {
+        UiTelemetrySnapshot snap{};
+        snap.engine = engine_.telemetry();
+        snap.pitchBend14 = rtPitchBend14_;
+        snap.modWheel7 = rtModWheel7_;
+        telemetryBuf_.publish(snap);
     }
 }
 

@@ -114,8 +114,8 @@ VanguardPanel::VanguardPanel(vanguard_plugin::OpenVanguardProcessor &proc, Contr
             hooks_.onContextMenu(id, e.getScreenPosition());
     };
     unisonStrip_->onParamGroupMenu = [this](const std::vector<juce::String> &ids) {
-        if (!ids.empty() && hooks_.onContextMenu)
-            hooks_.onContextMenu(ids.front(), unisonStrip_->getScreenBounds().getCentre());
+        if (!ids.empty())
+            proc_.midiCc().showMenu(ids, *unisonStrip_);
     };
     unisonStrip_->onUndoCheckpoint = [this](const char *lbl) {
         if (hooks_.onUndoPush)

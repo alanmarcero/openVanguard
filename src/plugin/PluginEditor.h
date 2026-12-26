@@ -87,6 +87,7 @@ private:
     float uiScale_ = 1.0f;
     bool inResizeGuard_ = false;
     bool dragOver_ = false;
+    bool browserAuditionActive_ = false;
     std::array<bool, 25> qwertyDown_{};
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(OpenVanguardEditor)

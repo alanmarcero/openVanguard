@@ -189,7 +189,7 @@ int main()
                 std::cerr << "  expanded audit error: " << errExp << "\n";
             check(errExp.isEmpty(), "Expanded 1180x880 UI audit: 0 overlaps and 100% controls have tooltips");
 
-            // SUITE-039: Right-click and Alt-click on buttons must NOT toggle or trigger click actions
+            // SUITE-039: Right-click and Alt-click (including 2 px drag before mouseUp) on buttons must NOT toggle or trigger click actions
             const int patchBefore = proc->currentPatchIndex();
             for (auto *c : editor->toolbar().getChildren()) {
                 if (auto *tb = dynamic_cast<juce::TextButton *>(c)) {
@@ -197,23 +197,70 @@ int main()
                         auto *comp = static_cast<juce::Component *>(tb);
                         const auto now = juce::Time::getCurrentTime();
                         const juce::Point<float> pt(4.0f, 4.0f);
+                        const juce::Point<float> dragPt(6.0f, 5.0f);
                         comp->mouseDown(juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), pt,
                                                          juce::ModifierKeys(juce::ModifierKeys::rightButtonModifier),
                                                          1.0f, 0.0f, 0.0f, 0.0f, 0.0f, comp, comp, now, pt, now, 1, false));
-                        comp->mouseUp(juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), pt,
+                        comp->mouseDrag(juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), dragPt,
+                                                         juce::ModifierKeys(juce::ModifierKeys::rightButtonModifier),
+                                                         1.0f, 0.0f, 0.0f, 0.0f, 0.0f, comp, comp, now, pt, now, 1, false));
+                        comp->mouseUp(juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), dragPt,
                                                        juce::ModifierKeys(juce::ModifierKeys::rightButtonModifier),
                                                        1.0f, 0.0f, 0.0f, 0.0f, 0.0f, comp, comp, now, pt, now, 1, false));
                         comp->mouseDown(juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), pt,
                                                          juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::altModifier),
                                                          1.0f, 0.0f, 0.0f, 0.0f, 0.0f, comp, comp, now, pt, now, 1, false));
-                        comp->mouseUp(juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), pt,
+                        comp->mouseDrag(juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), dragPt,
+                                                         juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::altModifier),
+                                                         1.0f, 0.0f, 0.0f, 0.0f, 0.0f, comp, comp, now, pt, now, 1, false));
+                        comp->mouseUp(juce::MouseEvent(juce::Desktop::getInstance().getMainMouseSource(), dragPt,
                                                        juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::altModifier),
                                                        1.0f, 0.0f, 0.0f, 0.0f, 0.0f, comp, comp, now, pt, now, 1, false));
                     }
                 }
             }
             juce::PopupMenu::dismissAllActiveMenus();
-            check(proc->currentPatchIndex() == patchBefore, "SUITE-039: Right-click and Alt-click do not fire toolbar buttons");
+            check(proc->currentPatchIndex() == patchBefore, "SUITE-039: Right-click and Alt-click (with drag) do not fire toolbar buttons");
+
+            // Multi-scale audit (75%, 100%, 125%, 150%, 200%) including overlays inside logical stage
+            editor->openSettingsDialog();
+            for (float sc : {0.75f, 1.0f, 1.25f, 1.5f, 2.0f}) {
+                editor->setZoomScale(sc);
+                check(editor->getWidth() == static_cast<int>(std::lround(1180.0f * sc)),
+                      "Scaled width matches zoom scale");
+                check(editor->runFullEditorAudit().isEmpty(), "Full editor audit passes at zoom scale");
+            }
+            editor->closeSettingsDialog();
+            editor->setZoomScale(1.0f);
+        }
+
+        // 7b. MidiCcMapping "Enter Value..." dB / Hz / Pan text parsing & bipolar Center/Zero preset
+        {
+            check(proc->midiCc().applyTextValue(vanguard_plugin::pid::kMasterVolDb, "0"),
+                  "applyTextValue accepts '0' on master_vol_db");
+            check(std::abs(proc->masterVolumeDb() - 0.0f) < 0.05f,
+                  "Typing '0' on master_vol_db sets 0.0 dB (not -36 dB mute!)");
+            check(proc->midiCc().formattedValueFor(vanguard_plugin::pid::kMasterVolDb) == "0.0 dB",
+                  "formattedValueFor returns '0.0 dB'");
+            check(proc->midiCc().applyTextValue(vanguard_plugin::pid::kMasterVolDb, "-6 dB")
+                  && std::abs(proc->masterVolumeDb() - (-6.0f)) < 0.05f,
+                  "Typing '-6 dB' on master_vol_db sets -6.0 dB");
+            proc->midiCc().applyTextValue(vanguard_plugin::pid::kMasterVolDb, "0 dB");
+
+            check(proc->midiCc().applyTextValue(vanguard_plugin::pid::kAmpPan, "0")
+                  && proc->midiCc().formattedValueFor(vanguard_plugin::pid::kAmpPan) == "C",
+                  "Typing '0' on amp_pan sets Center ('C') rather than hard-left 100L");
+
+            juce::PopupMenu valMenu;
+            std::vector<float> valNorms;
+            proc->midiCc().addValueMenuItems(valMenu, vanguard_plugin::pid::kMasterVolDb, valNorms);
+            const float expectedZeroNorm = proc->apvts().getParameter(vanguard_plugin::pid::kMasterVolDb)->convertTo0to1(0.0f);
+            bool hasZeroDbPreset = false;
+            for (float n : valNorms) {
+                if (std::abs(n - expectedZeroNorm) < 1e-4f)
+                    hasZeroDbPreset = true;
+            }
+            check(hasZeroDbPreset, "Bipolar/dB Value submenu includes exact 0.0 dB quick-value preset");
         }
 
         // 8. Parameter StringFromValue / ValueFromString round-trip, Scale Lock note-off tracking, Mono bus & Bypass

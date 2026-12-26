@@ -524,8 +524,8 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout
                 const float mag = parseNum(up);
                 if (up.endsWithChar('L')) return std::clamp(0.5f - std::abs(mag) / 200.0f, 0.0f, 1.0f);
                 if (up.endsWithChar('R')) return std::clamp(0.5f + std::abs(mag) / 200.0f, 0.0f, 1.0f);
-                if (mag < 0.0f || mag > 1.0f) return std::clamp(0.5f + mag / 200.0f, 0.0f, 1.0f);
-                return std::clamp(mag, 0.0f, 1.0f);
+                if (up.containsChar('%')) return std::clamp(mag * 0.01f, 0.0f, 1.0f);
+                return std::clamp(0.5f + mag / 200.0f, 0.0f, 1.0f);
             })));
     grpFx->addChild(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{pid::kAmpSpread, 1}, "Stereo Spread", juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), init.amp.spread, pctAttr()));
     grpFx->addChild(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{pid::kAmpVel, 1}, "Amp Velocity", juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), init.amp.velSens, pctAttr()));

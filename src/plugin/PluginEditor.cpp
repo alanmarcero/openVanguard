@@ -152,6 +152,10 @@ OpenVanguardEditor::~OpenVanguardEditor()
 {
     stopTimer();
     releaseAllQwertyNotes();
+    if (browserAuditionActive_) {
+        browserAuditionActive_ = false;
+        proc_.sendUiNoteOff(60);
+    }
     if (panel_ != nullptr)
         panel_->releasePerformanceInputs();
     juce::PopupMenu::dismissAllActiveMenus();
@@ -165,7 +169,8 @@ OpenVanguardEditor::~OpenVanguardEditor()
 
 int OpenVanguardEditor::currentLogicalHeight() const noexcept
 {
-    return proc_.isKeyboardVisible() ? kExpandedLogicalH : kCollapsedLogicalH;
+    const int h = proc_.isKeyboardVisible() ? kExpandedLogicalH : kCollapsedLogicalH;
+    return proc_.extendedSettings().hoverBarEnabled ? h : (h - suite::HoverInfoBar::kBarHeight);
 }
 
 void OpenVanguardEditor::updateWindowGeometry(float desiredScale)
@@ -203,7 +208,8 @@ void OpenVanguardEditor::layoutStage()
     panel_->setBounds(0, suite::SuiteToolbar::kBarHeight, kLogicalW, panelH);
     hoverBar_.setBounds(0, suite::SuiteToolbar::kBarHeight + panelH, kLogicalW, suite::HoverInfoBar::kBarHeight);
 
-    const auto overlayRect = getLocalBounds().reduced(std::max(18, getWidth() / 22), std::max(18, getHeight() / 20));
+    const auto overlayRect = juce::Rectangle<int>(18, suite::SuiteToolbar::kBarHeight + 6,
+                                                  kLogicalW - 36, lh - suite::SuiteToolbar::kBarHeight - 28);
     if (patchBrowser_ != nullptr)
         patchBrowser_->setBounds(overlayRect);
     if (settingsDialog_ != nullptr)
@@ -212,8 +218,11 @@ void OpenVanguardEditor::layoutStage()
 
 void OpenVanguardEditor::resized()
 {
-    if (!inResizeGuard_ && getWidth() > 0)
+    if (!inResizeGuard_ && getWidth() > 0) {
         uiScale_ = std::clamp(static_cast<float>(getWidth()) / static_cast<float>(kLogicalW), 0.5f, 2.0f);
+        if (toolbar_ != nullptr)
+            toolbar_->setZoomPercent(static_cast<int>(std::lround(uiScale_ * 100.0f)));
+    }
     layoutStage();
 }
 
@@ -323,8 +332,14 @@ void OpenVanguardEditor::openPatchBrowser()
         proc_.selectBankPatch(r.bankId, r.slotIndex);
         refreshFromProcessorNow();
     };
-    cb.onAutoAudition = [this]() { proc_.sendUiNoteOn(60, 100); };
-    cb.onStopAudition = [this]() { proc_.sendUiNoteOff(60); };
+    cb.onAutoAudition = [this]() {
+        browserAuditionActive_ = true;
+        proc_.sendUiNoteOn(60, 100);
+    };
+    cb.onStopAudition = [this]() {
+        browserAuditionActive_ = false;
+        proc_.sendUiNoteOff(60);
+    };
     cb.onSavePatch = [this](const juce::String &name, const juce::String &cat) {
         const auto prefBank = (patchBrowser_ != nullptr) ? patchBrowser_->selectedUserBankId() : juce::String{};
         proc_.savePatchToUserBank(name, cat, false, prefBank);
@@ -398,12 +413,16 @@ void OpenVanguardEditor::openPatchBrowser()
                                         "Import one or more 'VGRD' .fxb/.fxp files or .zip/.rar soundbank archives");
     patchBrowser_->setCurrentPatchUri(proc_.currentBankId() + "::" + juce::String(proc_.currentPatchIndex()),
                                       proc_.isPatchDirty());
-    addAndMakeVisible(*patchBrowser_);
+    stage_.addAndMakeVisible(*patchBrowser_);
     layoutStage();
 }
 
 void OpenVanguardEditor::closePatchBrowser()
 {
+    if (browserAuditionActive_) {
+        browserAuditionActive_ = false;
+        proc_.sendUiNoteOff(60);
+    }
     patchBrowser_.reset();
 }
 
@@ -437,9 +456,12 @@ void OpenVanguardEditor::openSettingsDialog()
     suite::ExtendedSettingsDialog::Callbacks cb;
     cb.onSettingsChanged = [this](const suite::ExtendedSettings &s) {
         const bool kbChanged = (s.keyboardVisible != proc_.isKeyboardVisible());
+        const bool hoverChanged = (s.hoverBarEnabled != hoverBar_.isVisible());
         const bool scaleChanged = (std::abs(s.uiScale - uiScale_) > 0.02f);
+        if (kbChanged)
+            proc_.setKeyboardVisible(s.keyboardVisible);
         proc_.applyExtendedSettings(s, false);
-        applyUiPreferences(s, kbChanged || scaleChanged);
+        applyUiPreferences(s, kbChanged || hoverChanged || scaleChanged);
         refreshFromProcessorNow();
     };
     cb.onSaveDefaults = [this]() { proc_.saveDefaultSettings(); };
@@ -481,7 +503,7 @@ void OpenVanguardEditor::openSettingsDialog()
     settingsDialog_ = std::make_unique<suite::ExtendedSettingsDialog>(
         ext, &proc_.midiCc(), &proc_.mtsClient(), hwInfo, std::move(cb), "openVanguard", caps);
     settingsDialog_->setTheme(suite::ToolbarTheme::forTheme(ext.theme, vanguardBrandAccent(ext.theme)));
-    addAndMakeVisible(*settingsDialog_);
+    stage_.addAndMakeVisible(*settingsDialog_);
     layoutStage();
 }
 
@@ -527,7 +549,10 @@ void OpenVanguardEditor::promptExportFxbOrFxpMenu()
     juce::PopupMenu m;
     m.addItem(1, "Export Active Full Bank (.fxb)");
     m.addItem(2, "Export Active Single Patch (.fxp)");
-    m.showMenuAsync(juce::PopupMenu::Options{},
+    auto *anchor = (patchBrowser_ != nullptr && patchBrowser_->isVisible())
+                       ? static_cast<juce::Component *>(patchBrowser_.get())
+                       : static_cast<juce::Component *>(&stage_);
+    m.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(anchor),
         [safe = juce::Component::SafePointer<OpenVanguardEditor>(this)](int sel) {
             if (safe == nullptr || sel <= 0)
                 return;

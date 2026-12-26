@@ -571,6 +571,13 @@ public:
         juce::ComboBox::mouseEnter(e);
     }
 
+    void mouseExit(const juce::MouseEvent &e) override
+    {
+        if (hooks_.onHoverClear)
+            hooks_.onHoverClear();
+        juce::ComboBox::mouseExit(e);
+    }
+
 private:
     vanguard_plugin::OpenVanguardProcessor &proc_;
     ControlInteractionHooks hooks_;
@@ -642,6 +649,18 @@ public:
         g.strokePath(path, juce::PathStrokeType(2.8f));
         g.setColour(traceCol);
         g.strokePath(path, juce::PathStrokeType(1.3f));
+    }
+
+    void mouseEnter(const juce::MouseEvent &) override
+    {
+        if (hooks_.onHoverParam)
+            hooks_.onHoverParam(vanguard_plugin::pid::kOscWave[oscIdx_], getTooltip());
+    }
+
+    void mouseExit(const juce::MouseEvent &) override
+    {
+        if (hooks_.onHoverClear)
+            hooks_.onHoverClear();
     }
 
     void mouseDown(const juce::MouseEvent &e) override
@@ -1132,7 +1151,7 @@ public:
             return;
 
         // If clicking row 1 while Mono is active, automatically switch to Stereo L/R so R edits are audible!
-        if (row == 1 && !stereo_) {
+        if (row == 1 && !stereo_ && !proc_.midiCc().isLocked(vanguard_plugin::pid::kGateStereo)) {
             if (auto *stParam = proc_.apvts().getParameter(vanguard_plugin::pid::kGateStereo)) {
                 stParam->beginChangeGesture();
                 stParam->setValueNotifyingHost(1.0f);
