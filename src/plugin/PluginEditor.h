@@ -36,6 +36,7 @@ public:
     void closeSettingsDialog();
     bool isPatchBrowserOpen() const noexcept;
     bool isSettingsOpen() const noexcept;
+    void setSettingsTabIndex(int idx);
     void refreshFromProcessorNow();
 
     vanguard_ui::VanguardPanel &panel() noexcept { return *panel_; }
@@ -47,6 +48,7 @@ public:
     void paint(juce::Graphics &g) override;
     void paintOverChildren(juce::Graphics &g) override;
     void resized() override;
+    void focusLost(FocusChangeType cause) override;
 
     bool isInterestedInFileDrag(const juce::StringArray &files) override;
     void fileDragEnter(const juce::StringArray &files, int x, int y) override;

@@ -1325,7 +1325,7 @@ public:
 
     void mouseDown(const juce::MouseEvent &e) override
     {
-        if (e.mods.isPopupMenu() || e.mods.isAltDown())
+        if (e.mods.isPopupMenu() || e.mods.isAltDown() || !e.mods.isLeftButtonDown())
             return;
         dragging_ = true;
         updateFromY(e.position.y);
@@ -1333,12 +1333,14 @@ public:
 
     void mouseDrag(const juce::MouseEvent &e) override
     {
-        if (dragging_)
+        if (dragging_ && !(e.mods.isRightButtonDown() && !e.mods.isLeftButtonDown()))
             updateFromY(e.position.y);
     }
 
-    void mouseUp(const juce::MouseEvent &) override
+    void mouseUp(const juce::MouseEvent &e) override
     {
+        if (!dragging_ || (e.mods.isRightButtonDown() && !e.mods.isLeftButtonDown()))
+            return;
         releaseInput();
     }
 
@@ -1403,6 +1405,7 @@ public:
 
     void releaseMouseNote()
     {
+        leftDragging_ = false;
         if (mouseNote_ >= 0) {
             proc_.sendUiNoteOff(mouseNote_);
             mouseNote_ = -1;
@@ -1478,8 +1481,9 @@ public:
 
     void mouseDown(const juce::MouseEvent &e) override
     {
-        if (e.mods.isPopupMenu() || e.mods.isAltDown())
+        if (e.mods.isPopupMenu() || e.mods.isAltDown() || !e.mods.isLeftButtonDown())
             return;
+        leftDragging_ = true;
         int vel = 100;
         const int note = hitNote(e.position, vel);
         if (note >= 0) {
@@ -1491,20 +1495,24 @@ public:
 
     void mouseDrag(const juce::MouseEvent &e) override
     {
-        if (mouseNote_ < 0)
+        if (!leftDragging_ || (e.mods.isRightButtonDown() && !e.mods.isLeftButtonDown()))
             return;
         int vel = 100;
         const int next = hitNote(e.position, vel);
-        if (next >= 0 && next != mouseNote_) {
-            proc_.sendUiNoteOff(mouseNote_);
+        if (next != mouseNote_) {
+            if (mouseNote_ >= 0)
+                proc_.sendUiNoteOff(mouseNote_);
             mouseNote_ = next;
-            proc_.sendUiNoteOn(mouseNote_, vel);
+            if (mouseNote_ >= 0)
+                proc_.sendUiNoteOn(mouseNote_, vel);
             repaint();
         }
     }
 
-    void mouseUp(const juce::MouseEvent &) override
+    void mouseUp(const juce::MouseEvent &e) override
     {
+        if (!leftDragging_ || (e.mods.isRightButtonDown() && !e.mods.isLeftButtonDown()))
+            return;
         releaseMouseNote();
     }
 
@@ -1571,6 +1579,7 @@ private:
     uint64_t heldHi_ = 0ULL;
     int arpNote_ = -1;
     int mouseNote_ = -1;
+    bool leftDragging_ = false;
 };
 
 } // namespace vanguard_ui

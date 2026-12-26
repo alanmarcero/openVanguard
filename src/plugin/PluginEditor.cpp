@@ -517,6 +517,12 @@ bool OpenVanguardEditor::isSettingsOpen() const noexcept
     return settingsDialog_ != nullptr && settingsDialog_->isVisible();
 }
 
+void OpenVanguardEditor::setSettingsTabIndex(int idx)
+{
+    if (settingsDialog_ != nullptr)
+        settingsDialog_->setActiveTabIndex(idx);
+}
+
 void OpenVanguardEditor::browseImportBank()
 {
     activeChooser_ = std::make_unique<juce::FileChooser>(
@@ -637,6 +643,11 @@ void OpenVanguardEditor::timerCallback()
     syncQwertyKeys();
 }
 
+void OpenVanguardEditor::focusLost(FocusChangeType)
+{
+    releaseAllQwertyNotes();
+}
+
 void OpenVanguardEditor::releaseAllQwertyNotes()
 {
     for (size_t i = 0; i < qwertyDown_.size(); ++i) {
@@ -652,7 +663,8 @@ void OpenVanguardEditor::syncQwertyKeys()
     const bool qwertyAllowed = (proc_.wrapperType == juce::AudioProcessor::wrapperType_Standalone)
                             || proc_.extendedSettings().qwertyCaptureEnabled;
     const bool textFocused = dynamic_cast<juce::TextEditor *>(juce::Component::getCurrentlyFocusedComponent()) != nullptr;
-    if (!qwertyAllowed || textFocused || isSettingsOpen() || isPatchBrowserOpen() || !hasKeyboardFocus(true)) {
+    const bool modalOpen = juce::ModalComponentManager::getInstance()->getNumModalComponents() > 0;
+    if (!qwertyAllowed || textFocused || modalOpen || isSettingsOpen() || isPatchBrowserOpen() || !hasKeyboardFocus(true)) {
         releaseAllQwertyNotes();
         return;
     }
@@ -714,15 +726,23 @@ void OpenVanguardEditor::filesDropped(const juce::StringArray &files, int, int)
 
 bool OpenVanguardEditor::keyPressed(const juce::KeyPress &key)
 {
+    const bool textFocused = dynamic_cast<juce::TextEditor *>(juce::Component::getCurrentlyFocusedComponent()) != nullptr;
+    const bool modalOpen = juce::ModalComponentManager::getInstance()->getNumModalComponents() > 0;
+
     if (key == juce::KeyPress::escapeKey) {
         if (isSettingsOpen()) { closeSettingsDialog(); return true; }
         if (isPatchBrowserOpen()) { closePatchBrowser(); return true; }
-        proc_.triggerPanic();
-        releaseAllQwertyNotes();
-        return true;
+        if (!textFocused && !modalOpen) {
+            proc_.triggerPanic();
+            releaseAllQwertyNotes();
+            return true;
+        }
+        return false;
     }
-    if (key.getModifiers().isCommandDown()) {
-        if (key.getTextCharacter() == 'z' || key.getTextCharacter() == 'Z') {
+    if ((key.getModifiers().isCommandDown() || key.getModifiers().isCtrlDown())
+        && !textFocused && !modalOpen && !isSettingsOpen() && !isPatchBrowserOpen()) {
+        if (key.getKeyCode() == 'z' || key.getKeyCode() == 'Z'
+            || key.getTextCharacter() == 'z' || key.getTextCharacter() == 'Z') {
             if (key.getModifiers().isShiftDown())
                 proc_.redoEdit();
             else

@@ -261,6 +261,53 @@ int main()
                     hasZeroDbPreset = true;
             }
             check(hasZeroDbPreset, "Bipolar/dB Value submenu includes exact 0.0 dB quick-value preset");
+
+            // DM12-NEW-2: Keybed secondary right-button mouseUp must not release held left-click note,
+            // and dragging off-bounds must immediately send Note-Off before mouseUp!
+            vanguard_ui::VanguardKeybed kb(*proc);
+            kb.setBounds(0, 0, 800, 100);
+            juce::AudioBuffer<float> kbBuf(2, 128);
+            juce::MidiBuffer kbMidi;
+            const auto ms = juce::Desktop::getInstance().getMainMouseSource();
+
+            const juce::MouseEvent leftDown(ms, {120.0f, 75.0f}, juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier),
+                                            1.0f, 0.0f, 0.0f, 0.0f, 0.0f, &kb, &kb, juce::Time::getCurrentTime(),
+                                            {120.0f, 75.0f}, juce::Time::getCurrentTime(), 1, false);
+            kb.mouseDown(leftDown);
+            proc->processBlock(kbBuf, kbMidi);
+            check(proc->readTelemetry().heldNotesLo != 0u || proc->readTelemetry().heldNotesHi != 0u,
+                  "DM12-NEW-2: Left-click on VanguardKeybed triggers Note-On");
+
+            const juce::MouseEvent rightDown2(ms, {120.0f, 75.0f}, juce::ModifierKeys(juce::ModifierKeys::rightButtonModifier),
+                                              1.0f, 0.0f, 0.0f, 0.0f, 0.0f, &kb, &kb, juce::Time::getCurrentTime(),
+                                              {120.0f, 75.0f}, juce::Time::getCurrentTime(), 1, false);
+            kb.mouseDown(rightDown2);
+            kb.mouseUp(rightDown2);
+            proc->processBlock(kbBuf, kbMidi);
+            check(proc->readTelemetry().heldNotesLo != 0u || proc->readTelemetry().heldNotesHi != 0u,
+                  "DM12-NEW-2: Right-button mouseUp does not prematurely release held left-click keybed note");
+
+            const juce::MouseEvent dragOff(ms, {-15.0f, -15.0f}, juce::ModifierKeys(juce::ModifierKeys::leftButtonModifier),
+                                           1.0f, 0.0f, 0.0f, 0.0f, 0.0f, &kb, &kb, juce::Time::getCurrentTime(),
+                                           {120.0f, 75.0f}, juce::Time::getCurrentTime(), 1, true);
+            kb.mouseDrag(dragOff);
+            proc->processBlock(kbBuf, kbMidi);
+            check(proc->readTelemetry().heldNotesLo == 0u && proc->readTelemetry().heldNotesHi == 0u,
+                  "DM12-NEW-2: Dragging held keybed note off-bounds immediately sends Note-Off");
+            kb.mouseUp(dragOff);
+
+            // Cmd+Z must not undo synth parameters while Patch Browser overlay is open
+            if (auto *cutP = proc->apvts().getParameter(vanguard_plugin::pid::kFltCutoff)) {
+                auto edGuard = std::make_unique<vanguard_plugin::OpenVanguardEditor>(*proc);
+                proc->pushUndoSnapshot("pre_cut");
+                cutP->setValueNotifyingHost(0.22f);
+                proc->pushUndoSnapshot("post_cut");
+                edGuard->openPatchBrowser();
+                const bool handled = edGuard->keyPressed(juce::KeyPress('z', juce::ModifierKeys::commandModifier, 'z'));
+                check(!handled && std::abs(cutP->getValue() - 0.22f) < 0.01f,
+                      "Cmd+Z does not trigger synth parameter undo while Patch Browser is open");
+                edGuard->closePatchBrowser();
+            }
         }
 
         // 8. Parameter StringFromValue / ValueFromString round-trip, Scale Lock note-off tracking, Mono bus & Bypass

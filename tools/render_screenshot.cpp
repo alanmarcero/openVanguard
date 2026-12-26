@@ -43,6 +43,7 @@ int main(int argc, char **argv)
     juce::ScopedJuceInitialiser_GUI guiInit;
 
     juce::String outArg = "docs/screenshots";
+    juce::String bashDirArg;
     bool selfTestOnly = false;
     for (int i = 1; i < argc; ++i) {
         const juce::String a(argv[i]);
@@ -52,6 +53,10 @@ int main(int argc, char **argv)
         }
         if (a == "--out" && i + 1 < argc) {
             outArg = argv[++i];
+            continue;
+        }
+        if (a == "--bash-dir" && i + 1 < argc) {
+            bashDirArg = argv[++i];
             continue;
         }
     }
@@ -148,6 +153,36 @@ int main(int argc, char **argv)
             if (!savePng(renderComponent(*editor, 1.0f), outDir.getChildFile("trancegate_arp.png"))) {
                 std::cerr << "[FAIL] Failed to write trancegate_arp.png\n";
                 exitCode = 1;
+            }
+
+            if (bashDirArg.isNotEmpty()) {
+                const juce::File bDir(bashDirArg);
+                bDir.createDirectory();
+
+                editor->setZoomScale(1.0f);
+                editor->setKeyboardVisible(false);
+                editor->refreshFromProcessorNow();
+                savePng(renderComponent(*editor, 1.0f), bDir.getChildFile("vanguard_collapsed_100.png"));
+
+                editor->setKeyboardVisible(true);
+                editor->refreshFromProcessorNow();
+                savePng(renderComponent(*editor, 1.0f), bDir.getChildFile("vanguard_expanded_100.png"));
+
+                editor->openPatchBrowser();
+                savePng(renderComponent(*editor, 1.0f), bDir.getChildFile("vanguard_patch_browser_100.png"));
+                editor->closePatchBrowser();
+
+                editor->openSettingsDialog();
+                static constexpr const char *kTabNames[6] = {"audio", "midi", "tuning", "interface", "postfx", "guide"};
+                for (int t = 0; t < 6; ++t) {
+                    editor->setSettingsTabIndex(t);
+                    savePng(renderComponent(*editor, 1.0f), bDir.getChildFile("vanguard_settings_" + juce::String(kTabNames[t]) + "_100.png"));
+                }
+                editor->closeSettingsDialog();
+
+                editor->setZoomScale(0.75f);
+                editor->refreshFromProcessorNow();
+                savePng(renderComponent(*editor, 1.0f), bDir.getChildFile("vanguard_expanded_075.png"));
             }
 
             std::cout << "[OK] Audited UI (0 overlaps, 100% tooltips) and rendered preview.png + trancegate_arp.png to "
