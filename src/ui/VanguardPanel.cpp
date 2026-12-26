@@ -150,10 +150,14 @@ VanguardPanel::VanguardPanel(vanguard_plugin::OpenVanguardProcessor &proc, Contr
                             "In-oscillator stereo sub-oscillator detune & stereo width");
     vcsKnob_ = makeKnob(vanguard_plugin::pid::kOscVcs, "VCS",
                         "Sub-oscillators per active oscillator (1x to 10x stereo unison stack)");
+    maxPolyKnob_ = makeKnob(vanguard_plugin::pid::kMaxPoly, "POLY",
+                            "Maximum Polyphony Voices (1 to 32 voices)");
     glideKnob_ = makeKnob(vanguard_plugin::pid::kGlideTime, "GLIDE",
                           "Portamento pitch glide time between consecutive notes");
-    glideOfsKnob_ = makeKnob(vanguard_plugin::pid::kGlideOffset, "GLIDE OFS",
+    glideOfsKnob_ = makeKnob(vanguard_plugin::pid::kGlideOffset, "GLD OFS",
                              "Starting semitone glide interval offset (0 to 12 semitones)");
+    bendRangeKnob_ = makeKnob(vanguard_plugin::pid::kBendRange, "BEND",
+                              "MIDI Pitch Bend Wheel Range (+/-1 to +/-24 semitones)");
     voiceModeCombo_ = makeCombo(vanguard_plugin::pid::kVoiceMode, {"Polyphonic", "Mono Retrig", "Mono Legato"},
                                 "Voice Allocation Mode (32-voice Poly, Mono Retrig, or Mono Legato)");
 
@@ -211,9 +215,18 @@ VanguardPanel::VanguardPanel(vanguard_plugin::OpenVanguardProcessor &proc, Contr
                                 "Toggle Stereo Independent L/R Step Masks vs Mono Linked Gate");
     gateSpeedCombo_ = makeCombo(vanguard_plugin::pid::kGateSpeed, {"1/8", "1/16", "1/16T", "1/32"},
                                 "Trancegate Tempo-Synced Step Division");
-    gatePageBtn_ = makeToggle({}, "1-16", "Switch Trancegate Step Editor Page between Steps 1-16 and Steps 17-32");
+    gatePageBtn_ = makeToggle({}, "1-16", "Switch Trancegate Step Editor Page between Steps 1-16 and Steps 17-32 (auto-enables 32 Steps)");
     gatePageBtn_->onClick = [this]() {
         const int next = 1 - gateMatrix_->page();
+        if (next == 1) {
+            if (auto *pSteps = proc_.apvts().getParameter(vanguard_plugin::pid::kGateSteps)) {
+                if (pSteps->getValue() < 0.5f && !proc_.midiCc().isLocked(vanguard_plugin::pid::kGateSteps)) {
+                    pSteps->beginChangeGesture();
+                    pSteps->setValueNotifyingHost(1.0f);
+                    pSteps->endChangeGesture();
+                }
+            }
+        }
         gateMatrix_->setPage(next);
         gatePageBtn_->setButtonText(next == 0 ? "1-16" : "17-32");
         gatePageBtn_->setToggleState(next == 1, juce::dontSendNotification);
@@ -254,9 +267,10 @@ VanguardPanel::VanguardPanel(vanguard_plugin::OpenVanguardProcessor &proc, Contr
                               "Arpeggiator Tempo-Synced Note Division", 1);
     arpOctKnob_ = makeKnob(vanguard_plugin::pid::kArpOctaves, "OCTAVES", "Arpeggiator Octave Span (1 to 5 octaves)");
     arpGateKnob_ = makeKnob(vanguard_plugin::pid::kArpGate, "GATE", "Arpeggiator Step Note Duration (25% to 100%)");
-    bendRangeKnob_ = makeKnob(vanguard_plugin::pid::kBendRange, "BEND", "MIDI Pitch Bend Wheel Range (+/-1 to +/-24 semitones)");
 
     ampDriveKnob_ = makeKnob(vanguard_plugin::pid::kAmpDrive, "DRIVE", "Warm Asymmetric Post-VCA Tube/Transistor Drive");
+    ampVolKnob_ = makeKnob(vanguard_plugin::pid::kAmpVol, "LEVEL", "Patch Voice Amp Output Trim Level");
+    ampPanKnob_ = makeKnob(vanguard_plugin::pid::kAmpPan, "PAN", "Patch Voice Stereo Pan Balance (100L..C..100R)", true);
     ampSpreadKnob_ = makeKnob(vanguard_plugin::pid::kAmpSpread, "SPREAD", "Mid/Side Stereo Imaging Width");
 
     dlyOnBtn_ = makeToggle(vanguard_plugin::pid::kDlyOn, "DELAY", "Enable 4-Mode Tempo-Synced Stereo Delay");
@@ -265,10 +279,13 @@ VanguardPanel::VanguardPanel(vanguard_plugin::OpenVanguardProcessor &proc, Contr
     dlyLeftKnob_ = makeKnob(vanguard_plugin::pid::kDlyLeft, "L SYNC", "Left Delay Channel Tempo Sync Division");
     dlyRightKnob_ = makeKnob(vanguard_plugin::pid::kDlyRight, "R SYNC", "Right Delay Channel Tempo Sync Division");
     dlyFbKnob_ = makeKnob(vanguard_plugin::pid::kDlyFb, "FEEDBK", "HP/LP-Damped Stereo Delay Feedback");
+    dlyDampKnob_ = makeKnob(vanguard_plugin::pid::kDlyDamp, "DAMP", "Stereo Delay Feedback High-Frequency Damping");
+    dlyWidenKnob_ = makeKnob(vanguard_plugin::pid::kDlyWiden, "WIDEN", "Stereo Delay Cross-Feed & Haas Width");
     dlyMixKnob_ = makeKnob(vanguard_plugin::pid::kDlyMix, "MIX", "Stereo Delay Wet / Dry Mix");
 
     revOnBtn_ = makeToggle(vanguard_plugin::pid::kRevOn, "REVERB", "Enable Stereo Trance Hall Reverb");
     revLushBtn_ = makeToggle(vanguard_plugin::pid::kRevLush, "LUSH", "Switch Lush Modulated Hall vs Classic 2004 Reverb");
+    revPreDelayKnob_ = makeKnob(vanguard_plugin::pid::kRevPreDelay, "PRE-DLY", "Reverb Pre-Delay Time (0 to 110 ms)");
     revSizeKnob_ = makeKnob(vanguard_plugin::pid::kRevSize, "SIZE", "Reverb Hall Room Size & Decay Time");
     revDampKnob_ = makeKnob(vanguard_plugin::pid::kRevDamp, "DAMP", "Reverb High-Frequency Damping");
     revWidthKnob_ = makeKnob(vanguard_plugin::pid::kRevWidth, "WIDTH", "Reverb Stereo M/S Width");
@@ -376,8 +393,14 @@ void VanguardPanel::syncAllControls(const vanguard_plugin::UiTelemetrySnapshot &
         unisonStrip_->syncFromProcessor();
     if (oled_ != nullptr)
         oled_->refreshDisplay(tele);
-    if (gateMatrix_ != nullptr)
+    if (gateMatrix_ != nullptr) {
+        if (patch.gate.numSteps < 32 && gateMatrix_->page() == 1) {
+            gateMatrix_->setPage(0);
+            gatePageBtn_->setButtonText("1-16");
+            gatePageBtn_->setToggleState(false, juce::dontSendNotification);
+        }
         gateMatrix_->syncFromProcessor(tele.engine.gateStep, patch.gate.on);
+    }
 
     if (keyboardVisible_) {
         pitchWheel_->syncFromTelemetry(tele.pitchBend14, tele.modWheel7);
@@ -533,13 +556,13 @@ void VanguardPanel::buildChassisCache()
     drawCard(g, {562.0f, 500.0f, 204.0f, 204.0f}, "ARPEGGIATOR", false, 96.0f);
     drawCard(g, {772.0f, 500.0f, 392.0f, 204.0f}, {});
     {
-        // Internal sub-headers & dividers for AMP | DELAY | REVERB inside FX Rack
+        // Internal sub-headers & dividers for AMP & STEREO | DELAY | REVERB inside FX Rack
         g.setColour(pal::kCardBorder);
-        g.drawVerticalLine(860, 504.0f, 700.0f);
-        g.drawVerticalLine(1012, 504.0f, 700.0f);
-        g.setFont(VanguardFonts::make(VanguardFonts::headerCond(), 10.5f, 0.05f));
+        g.drawVerticalLine(876, 504.0f, 700.0f);
+        g.drawVerticalLine(1020, 504.0f, 700.0f);
+        g.setFont(VanguardFonts::make(VanguardFonts::headerCond(), 10.2f, 0.04f));
         g.setColour(pal::kInk);
-        g.drawText("AMP DRIVE", 776, 503, 80, 20, juce::Justification::centred, false);
+        g.drawText("AMP & STEREO", 774, 503, 100, 20, juce::Justification::centred, false);
     }
 
     // --- Row 4 Performance Keybed Bezel ---
@@ -577,12 +600,14 @@ void VanguardPanel::resized()
         ui.levelKnob->setBounds(cx + 159, 180, 48, 130);
     }
 
-    // Row 1: OSC GLOBAL
+    // Row 1: OSC GLOBAL (3x2 grid + Voice Mode combo)
     freePhaseBtn_->setBounds(682 + 104, 123, 58, 18);
-    fatnessKnob_->setBounds(682 + 8,  147, 74, 70);
-    vcsKnob_->setBounds(682 + 88,     147, 74, 70);
-    glideKnob_->setBounds(682 + 8,    220, 74, 68);
-    glideOfsKnob_->setBounds(682 + 88, 220, 74, 68);
+    fatnessKnob_->setBounds(688,  147, 50, 68);
+    vcsKnob_->setBounds(742,      147, 50, 68);
+    maxPolyKnob_->setBounds(796,  147, 50, 68);
+    glideKnob_->setBounds(688,    219, 50, 68);
+    glideOfsKnob_->setBounds(742, 219, 50, 68);
+    bendRangeKnob_->setBounds(796, 219, 50, 68);
     voiceModeCombo_->setBounds(682 + 10, 291, 150, 21);
 
     // Row 1: MULTIMODE ZDF FILTER
@@ -632,27 +657,31 @@ void VanguardPanel::resized()
     arpHoldBtn_->setBounds(714, 503, 44, 18);
     arpModeCombo_->setBounds(570, 530, 92, 23);
     arpSyncCombo_->setBounds(666, 530, 92, 23);
-    arpOctKnob_->setBounds(570,   562, 60, 134);
-    arpGateKnob_->setBounds(634,  562, 60, 134);
-    bendRangeKnob_->setBounds(698, 562, 60, 134);
+    arpOctKnob_->setBounds(576, 562, 84, 134);
+    arpGateKnob_->setBounds(668, 562, 84, 134);
 
-    // Row 3: AMP / DELAY / REVERB
-    ampDriveKnob_->setBounds(778,  530, 76, 80);
-    ampSpreadKnob_->setBounds(778, 616, 76, 80);
+    // Row 3: AMP & STEREO / DELAY / REVERB
+    ampDriveKnob_->setBounds(776,  528, 46, 80);
+    ampVolKnob_->setBounds(826,    528, 46, 80);
+    ampPanKnob_->setBounds(776,    614, 46, 80);
+    ampSpreadKnob_->setBounds(826, 614, 46, 80);
 
-    dlyOnBtn_->setBounds(868, 503, 56, 18);
-    dlyModeCombo_->setBounds(928, 503, 78, 18);
-    dlyLeftKnob_->setBounds(866,  528, 68, 82);
-    dlyRightKnob_->setBounds(938, 528, 68, 82);
-    dlyFbKnob_->setBounds(866,    614, 68, 82);
-    dlyMixKnob_->setBounds(938,   614, 68, 82);
+    dlyOnBtn_->setBounds(882, 503, 52, 18);
+    dlyModeCombo_->setBounds(938, 503, 76, 18);
+    dlyLeftKnob_->setBounds(880,  528, 44, 80);
+    dlyRightKnob_->setBounds(927, 528, 44, 80);
+    dlyFbKnob_->setBounds(974,    528, 44, 80);
+    dlyDampKnob_->setBounds(880,  614, 44, 80);
+    dlyWidenKnob_->setBounds(927, 614, 44, 80);
+    dlyMixKnob_->setBounds(974,   614, 44, 80);
 
-    revOnBtn_->setBounds(1020, 503, 62, 18);
-    revLushBtn_->setBounds(1086, 503, 70, 18);
-    revSizeKnob_->setBounds(1018,  528, 68, 82);
-    revDampKnob_->setBounds(1090,  528, 68, 82);
-    revWidthKnob_->setBounds(1018, 614, 68, 82);
-    revMixKnob_->setBounds(1090,   614, 68, 82);
+    revOnBtn_->setBounds(1026, 503, 62, 18);
+    revLushBtn_->setBounds(1092, 503, 66, 18);
+    revPreDelayKnob_->setBounds(1024, 528, 44, 80);
+    revSizeKnob_->setBounds(1071,     528, 44, 80);
+    revDampKnob_->setBounds(1118,     528, 44, 80);
+    revWidthKnob_->setBounds(1046,    614, 44, 80);
+    revMixKnob_->setBounds(1096,      614, 44, 80);
 
     // Row 4: Collapsible Performance Deck
     if (keyboardVisible_) {

@@ -64,7 +64,9 @@ private:
     void updateHoverReadout(const juce::String &paramId, const juce::String &helpText);
 
     void browseImportBank();
-    void browseExportFxbOrFxp(bool exportWholeBank);
+    void promptExportFxbOrFxpMenu();
+    void browseExportFxbOrFxp(bool exportWholeBank, const juce::String &bankId = {});
+    void browseExportZipPack();
     void syncQwertyKeys();
     void releaseAllQwertyNotes();
 

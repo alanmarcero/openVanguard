@@ -119,16 +119,64 @@ inline juce::String macroParamId(int index)
 
 inline juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
 {
-    auto pctAttr = []() {
-        return juce::AudioParameterFloatAttributes().withStringFromValueFunction(
-            [](float v, int) { return juce::String(juce::roundToInt(v * 100.0f)) + "%"; });
+    auto parseNum = [](const juce::String &s) -> float {
+        return s.trim().retainCharacters("0123456789.-+").getFloatValue();
     };
-    auto bipAttr = []() {
-        return juce::AudioParameterFloatAttributes().withStringFromValueFunction(
-            [](float v, int) {
+    auto pctAttr = [parseNum](float maxVal = 1.0f) {
+        return juce::AudioParameterFloatAttributes()
+            .withStringFromValueFunction([](float v, int) { return juce::String(juce::roundToInt(v * 100.0f)) + "%"; })
+            .withValueFromStringFunction([parseNum, maxVal](const juce::String &s) {
+                const float raw = parseNum(s);
+                const float val = (s.containsChar('%') || std::abs(raw) > maxVal) ? (raw * 0.01f) : raw;
+                return std::clamp(val, 0.0f, maxVal);
+            });
+    };
+    auto bipAttr = [parseNum]() {
+        return juce::AudioParameterFloatAttributes()
+            .withStringFromValueFunction([](float v, int) {
                 const int pct = juce::roundToInt(v * 100.0f);
                 return (pct > 0 ? "+" : "") + juce::String(pct) + "%";
+            })
+            .withValueFromStringFunction([parseNum](const juce::String &s) {
+                const float raw = parseNum(s);
+                const float val = (s.containsChar('%') || std::abs(raw) > 1.0f) ? (raw * 0.01f) : raw;
+                return std::clamp(val, -1.0f, 1.0f);
             });
+    };
+    auto envTimeAttr = [parseNum](float minSec, float maxSec) {
+        return juce::AudioParameterFloatAttributes()
+            .withStringFromValueFunction([minSec, maxSec](float v, int) {
+                const float p = std::clamp(v, 0.0f, 1.0f);
+                const float sec = minSec + (maxSec - minSec) * (p * p * p);
+                if (sec < 0.1f)
+                    return juce::String(sec * 1000.0f, 1) + " ms";
+                if (sec < 1.0f)
+                    return juce::String(juce::roundToInt(sec * 1000.0f)) + " ms";
+                return juce::String(sec, 2) + " s";
+            })
+            .withValueFromStringFunction([parseNum, minSec, maxSec](const juce::String &s) {
+                const auto low = s.trim().toLowerCase();
+                const float raw = parseNum(low);
+                if (low.containsChar('%'))
+                    return std::clamp(raw * 0.01f, 0.0f, 1.0f);
+                const float sec = low.contains("ms") ? (raw * 0.001f)
+                                : low.containsChar('s') ? raw
+                                : ((raw > maxSec) ? (raw * 0.001f) : raw);
+                const float norm = std::clamp((sec - minSec) / std::max(1e-5f, maxSec - minSec), 0.0f, 1.0f);
+                return std::cbrt(norm);
+            });
+    };
+    auto matchChoiceInt = [](const juce::String &s, int lo, int hi, auto nameFn) -> int {
+        const auto t = s.trim().toLowerCase();
+        for (int i = lo; i <= hi; ++i) {
+            if (juce::String(nameFn(i)).trim().toLowerCase() == t)
+                return i;
+        }
+        for (int i = lo; i <= hi; ++i) {
+            if (juce::String(nameFn(i)).toLowerCase().contains(t) && t.length() >= 2)
+                return i;
+        }
+        return std::clamp(t.retainCharacters("0123456789-+").getIntValue(), lo, hi);
     };
 
     const auto init = vanguard::VanguardPatch::makeInit();
@@ -141,21 +189,33 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout
         grpOsc->addChild(std::make_unique<juce::AudioParameterInt>(
             juce::ParameterID{pid::kOscWave[o], 1}, pfx + "Waveform", 0, vanguard::kNumTotalWaves - 1,
             init.osc[static_cast<size_t>(o)].wave,
-            juce::AudioParameterIntAttributes().withStringFromValueFunction(
-                [](int v, int) { return juce::String(vanguard::waveformName(v)); })));
+            juce::AudioParameterIntAttributes()
+                .withStringFromValueFunction([](int v, int) { return juce::String(vanguard::waveformName(v)); })
+                .withValueFromStringFunction([matchChoiceInt](const juce::String &s) {
+                    return matchChoiceInt(s, 0, vanguard::kNumTotalWaves - 1, &vanguard::waveformName);
+                })));
 
         grpOsc->addChild(std::make_unique<juce::AudioParameterInt>(
             juce::ParameterID{pid::kOscSemi[o], 1}, pfx + "Semitone", -36, 36,
             init.osc[static_cast<size_t>(o)].semitone,
-            juce::AudioParameterIntAttributes().withStringFromValueFunction(
-                [](int v, int) { return (v > 0 ? "+" : "") + juce::String(v) + " st"; })));
+            juce::AudioParameterIntAttributes()
+                .withStringFromValueFunction([](int v, int) { return (v > 0 ? "+" : "") + juce::String(v) + " st"; })
+                .withValueFromStringFunction([](const juce::String &s) {
+                    return std::clamp(s.trim().retainCharacters("0123456789-+").getIntValue(), -36, 36);
+                })));
 
         grpOsc->addChild(std::make_unique<juce::AudioParameterFloat>(
             juce::ParameterID{pid::kOscFine[o], 1}, pfx + "Fine Tune",
             juce::NormalisableRange<float>(-50.0f, 50.0f, 0.1f),
             init.osc[static_cast<size_t>(o)].fineCents,
-            juce::AudioParameterFloatAttributes().withStringFromValueFunction(
-                [](float v, int) { return (v > 0.05f ? "+" : "") + juce::String(v, 1) + " ct"; })));
+            juce::AudioParameterFloatAttributes()
+                .withStringFromValueFunction([](float v, int) {
+                    const float clean = (std::abs(v) < 0.05f) ? 0.0f : v;
+                    return (clean > 0.05f ? "+" : "") + juce::String(clean, 1) + " ct";
+                })
+                .withValueFromStringFunction([parseNum](const juce::String &s) {
+                    return std::clamp(parseNum(s), -50.0f, 50.0f);
+                })));
 
         grpOsc->addChild(std::make_unique<juce::AudioParameterFloat>(
             juce::ParameterID{pid::kOscPw[o], 1}, pfx + "Pulse Width",
@@ -178,61 +238,115 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout
 
     grpOsc->addChild(std::make_unique<juce::AudioParameterInt>(
         juce::ParameterID{pid::kOscVcs, 1}, "Osc Sub-Voices (VCS)", 1, 10, init.vcsVoices,
-        juce::AudioParameterIntAttributes().withStringFromValueFunction(
-            [](int v, int) { return juce::String(v) + "x"; })));
+        juce::AudioParameterIntAttributes()
+            .withStringFromValueFunction([](int v, int) { return juce::String(v) + "x"; })
+            .withValueFromStringFunction([](const juce::String &s) {
+                return std::clamp(s.trim().retainCharacters("0123456789").getIntValue(), 1, 10);
+            })));
 
     grpOsc->addChild(std::make_unique<juce::AudioParameterBool>(
         juce::ParameterID{pid::kOscFreePhase, 1}, "Osc Free Phase", init.freePhase));
 
     grpOsc->addChild(std::make_unique<juce::AudioParameterInt>(
         juce::ParameterID{pid::kOscCharacter, 1}, "Engine Character", 0, 1, init.characterMode,
-        juce::AudioParameterIntAttributes().withStringFromValueFunction(
-            [](int v, int) { return (v == 0) ? juce::String("2004 Vintage") : juce::String("Modern HQ"); })));
+        juce::AudioParameterIntAttributes()
+            .withStringFromValueFunction([](int v, int) { return (v == 0) ? juce::String("2004 Vintage") : juce::String("Modern HQ"); })
+            .withValueFromStringFunction([](const juce::String &s) {
+                const auto t = s.trim().toLowerCase();
+                if (t.contains("mod") || t.contains("hq") || t == "1") return 1;
+                return 0;
+            })));
 
     grpOsc->addChild(std::make_unique<juce::AudioParameterInt>(
         juce::ParameterID{pid::kVoiceMode, 1}, "Voice Mode", 0, 2, init.voiceMode,
-        juce::AudioParameterIntAttributes().withStringFromValueFunction(
-            [](int v, int) {
+        juce::AudioParameterIntAttributes()
+            .withStringFromValueFunction([](int v, int) {
                 if (v == 1) return juce::String("Mono");
                 if (v == 2) return juce::String("Legato");
                 return juce::String("Poly");
+            })
+            .withValueFromStringFunction([](const juce::String &s) {
+                const auto t = s.trim().toLowerCase();
+                if (t.contains("leg") || t == "2") return 2;
+                if (t.contains("mon") || t == "1") return 1;
+                return 0;
             })));
 
     grpOsc->addChild(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID{pid::kGlideTime, 1}, "Glide Time",
-        juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), init.glideTime, pctAttr()));
+        juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), init.glideTime,
+        juce::AudioParameterFloatAttributes()
+            .withStringFromValueFunction([](float v, int) {
+                if (v <= 0.002f)
+                    return juce::String("Off");
+                const float sec = 0.004f + 1.25f * v * v;
+                if (sec < 1.0f)
+                    return juce::String(juce::roundToInt(sec * 1000.0f)) + " ms";
+                return juce::String(sec, 2) + " s";
+            })
+            .withValueFromStringFunction([parseNum](const juce::String &s) {
+                const auto low = s.trim().toLowerCase();
+                if (low == "off") return 0.0f;
+                const float raw = parseNum(low);
+                if (low.containsChar('%')) return std::clamp(raw * 0.01f, 0.0f, 1.0f);
+                const float sec = low.contains("ms") ? (raw * 0.001f)
+                                : low.containsChar('s') ? raw
+                                : ((raw > 1.26f) ? (raw * 0.001f) : raw);
+                if (sec <= 0.004f) return 0.0f;
+                return std::clamp(std::sqrt((sec - 0.004f) / 1.25f), 0.0f, 1.0f);
+            })));
 
     grpOsc->addChild(std::make_unique<juce::AudioParameterInt>(
         juce::ParameterID{pid::kGlideOffset, 1}, "Glide Offset", 0, 12, init.glideOffset,
-        juce::AudioParameterIntAttributes().withStringFromValueFunction(
-            [](int v, int) { return juce::String(v) + " st"; })));
+        juce::AudioParameterIntAttributes()
+            .withStringFromValueFunction([](int v, int) { return juce::String(v) + " st"; })
+            .withValueFromStringFunction([](const juce::String &s) {
+                return std::clamp(s.trim().retainCharacters("0123456789").getIntValue(), 0, 12);
+            })));
 
     grpOsc->addChild(std::make_unique<juce::AudioParameterInt>(
         juce::ParameterID{pid::kMaxPoly, 1}, "Max Polyphony", 1, 32, init.maxPolyphony,
-        juce::AudioParameterIntAttributes().withStringFromValueFunction(
-            [](int v, int) { return juce::String(v) + "v"; })));
+        juce::AudioParameterIntAttributes()
+            .withStringFromValueFunction([](int v, int) { return juce::String(v) + "v"; })
+            .withValueFromStringFunction([](const juce::String &s) {
+                return std::clamp(s.trim().retainCharacters("0123456789").getIntValue(), 1, 32);
+            })));
 
     grpOsc->addChild(std::make_unique<juce::AudioParameterInt>(
         juce::ParameterID{pid::kBendRange, 1}, "Pitch Bend Range", 1, 24, init.bendRange,
-        juce::AudioParameterIntAttributes().withStringFromValueFunction(
-            [](int v, int) { return "+/-" + juce::String(v) + " st"; })));
+        juce::AudioParameterIntAttributes()
+            .withStringFromValueFunction([](int v, int) { return "+/-" + juce::String(v) + " st"; })
+            .withValueFromStringFunction([](const juce::String &s) {
+                return std::clamp(s.trim().retainCharacters("0123456789").getIntValue(), 1, 24);
+            })));
     layout.add(std::move(grpOsc));
 
     // 2. Multimode ZDF Filter
     auto grpFlt = std::make_unique<juce::AudioProcessorParameterGroup>("grp_flt", "Multimode Filter", "|");
     grpFlt->addChild(std::make_unique<juce::AudioParameterInt>(
         juce::ParameterID{pid::kFltType, 1}, "Filter Type", 0, vanguard::kNumFilterTypes - 1, init.filter.type,
-        juce::AudioParameterIntAttributes().withStringFromValueFunction(
-            [](int v, int) { return juce::String(vanguard::filterTypeName(v)); })));
+        juce::AudioParameterIntAttributes()
+            .withStringFromValueFunction([](int v, int) { return juce::String(vanguard::filterTypeName(v)); })
+            .withValueFromStringFunction([matchChoiceInt](const juce::String &s) {
+                return matchChoiceInt(s, 0, vanguard::kNumFilterTypes - 1, &vanguard::filterTypeName);
+            })));
 
     juce::NormalisableRange<float> cutRange(20.0f, 20000.0f, 0.1f, 0.28f);
     grpFlt->addChild(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID{pid::kFltCutoff, 1}, "Filter Cutoff", cutRange, init.filter.cutoffHz,
-        juce::AudioParameterFloatAttributes().withStringFromValueFunction([](float v, int) {
-            if (v >= 1000.0f)
-                return juce::String(v * 0.001f, 2) + " kHz";
-            return juce::String(juce::roundToInt(v)) + " Hz";
-        })));
+        juce::AudioParameterFloatAttributes()
+            .withStringFromValueFunction([](float v, int) {
+                if (v >= 1000.0f)
+                    return juce::String(v * 0.001f, 2) + " kHz";
+                return juce::String(juce::roundToInt(v)) + " Hz";
+            })
+            .withValueFromStringFunction([parseNum](const juce::String &s) {
+                const auto low = s.trim().toLowerCase();
+                float hz = parseNum(low);
+                if (low.contains("khz") || (low.endsWithChar('k') && hz <= 25.0f))
+                    hz *= 1000.0f;
+                return std::clamp(hz, 20.0f, 20000.0f);
+            })));
 
     grpFlt->addChild(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID{pid::kFltReso, 1}, "Filter Resonance",
@@ -247,19 +361,19 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout
 
     // 3. Envelopes & LFOs
     auto grpMod = std::make_unique<juce::AudioProcessorParameterGroup>("grp_mod", "Envelopes & LFOs", "|");
-    grpMod->addChild(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{pid::kEnv1A, 1}, "Env 1 Attack", juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), init.env1.attack, pctAttr()));
-    grpMod->addChild(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{pid::kEnv1D, 1}, "Env 1 Decay", juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), init.env1.decay, pctAttr()));
+    grpMod->addChild(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{pid::kEnv1A, 1}, "Env 1 Attack", juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), init.env1.attack, envTimeAttr(0.0008f, 5.5f)));
+    grpMod->addChild(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{pid::kEnv1D, 1}, "Env 1 Decay", juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), init.env1.decay, envTimeAttr(0.0040f, 7.5f)));
     grpMod->addChild(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{pid::kEnv1S, 1}, "Env 1 Sustain", juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), init.env1.sustain, pctAttr()));
-    grpMod->addChild(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{pid::kEnv1R, 1}, "Env 1 Release", juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), init.env1.release, pctAttr()));
+    grpMod->addChild(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{pid::kEnv1R, 1}, "Env 1 Release", juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), init.env1.release, envTimeAttr(0.0040f, 9.0f)));
     grpMod->addChild(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{pid::kEnv1Vel, 1}, "Env 1 Velocity", juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), init.env1.velSens, pctAttr()));
     grpMod->addChild(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{pid::kEnv1Cutoff, 1}, "Env 1 -> Cutoff", juce::NormalisableRange<float>(-1.0f, 1.0f, 0.001f), init.env1.toCutoff, bipAttr()));
     grpMod->addChild(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{pid::kEnv1Pitch, 1}, "Env 1 -> Pitch", juce::NormalisableRange<float>(-1.0f, 1.0f, 0.001f), init.env1.toPitch, bipAttr()));
     grpMod->addChild(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{pid::kEnv1Pwm, 1}, "Env 1 -> PWM", juce::NormalisableRange<float>(-1.0f, 1.0f, 0.001f), init.env1.toPwm, bipAttr()));
 
-    grpMod->addChild(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{pid::kEnv2A, 1}, "Env 2 Attack", juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), init.env2.attack, pctAttr()));
-    grpMod->addChild(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{pid::kEnv2D, 1}, "Env 2 Decay", juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), init.env2.decay, pctAttr()));
+    grpMod->addChild(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{pid::kEnv2A, 1}, "Env 2 Attack", juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), init.env2.attack, envTimeAttr(0.0008f, 5.5f)));
+    grpMod->addChild(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{pid::kEnv2D, 1}, "Env 2 Decay", juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), init.env2.decay, envTimeAttr(0.0040f, 7.5f)));
     grpMod->addChild(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{pid::kEnv2S, 1}, "Env 2 Sustain", juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), init.env2.sustain, pctAttr()));
-    grpMod->addChild(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{pid::kEnv2R, 1}, "Env 2 Release", juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), init.env2.release, pctAttr()));
+    grpMod->addChild(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{pid::kEnv2R, 1}, "Env 2 Release", juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), init.env2.release, envTimeAttr(0.0040f, 9.0f)));
     grpMod->addChild(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{pid::kEnv2Pitch, 1}, "Env 2 -> Pitch", juce::NormalisableRange<float>(-1.0f, 1.0f, 0.001f), init.env2.toPitch, bipAttr()));
     grpMod->addChild(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{pid::kEnv2Pwm, 1}, "Env 2 -> PWM", juce::NormalisableRange<float>(-1.0f, 1.0f, 0.001f), init.env2.toPwm, bipAttr()));
     grpMod->addChild(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{pid::kEnv2Cutoff, 1}, "Env 2 -> Cutoff", juce::NormalisableRange<float>(-1.0f, 1.0f, 0.001f), init.env2.toCutoff, bipAttr()));
@@ -269,21 +383,32 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout
         const juce::String pfx = "LFO " + juce::String(l + 1) + " ";
         grpMod->addChild(std::make_unique<juce::AudioParameterInt>(
             juce::ParameterID{pid::kLfoWave[l], 1}, pfx + "Waveform", 0, 4, init.lfo[static_cast<size_t>(l)].wave,
-            juce::AudioParameterIntAttributes().withStringFromValueFunction(
-                [](int v, int) { return juce::String(vanguard::lfoWaveName(v)); })));
+            juce::AudioParameterIntAttributes()
+                .withStringFromValueFunction([](int v, int) { return juce::String(vanguard::lfoWaveName(v)); })
+                .withValueFromStringFunction([matchChoiceInt](const juce::String &s) {
+                    return matchChoiceInt(s, 0, 4, &vanguard::lfoWaveName);
+                })));
 
         grpMod->addChild(std::make_unique<juce::AudioParameterFloat>(
             juce::ParameterID{pid::kLfoRate[l], 1}, pfx + "Rate",
             juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), init.lfo[static_cast<size_t>(l)].rate,
-            juce::AudioParameterFloatAttributes().withStringFromValueFunction([](float v, int) {
-                const float hz = 0.05f * std::pow(1200.0f, std::clamp(v, 0.0f, 1.0f));
-                return juce::String(hz, hz < 10.0f ? 2 : 1) + " Hz";
-            })));
+            juce::AudioParameterFloatAttributes()
+                .withStringFromValueFunction([](float v, int) {
+                    const float hz = 0.05f * std::pow(1200.0f, std::clamp(v, 0.0f, 1.0f));
+                    return juce::String(hz, hz < 10.0f ? 2 : 1) + " Hz";
+                })
+                .withValueFromStringFunction([parseNum](const juce::String &s) {
+                    const float hz = std::clamp(parseNum(s), 0.05f, 60.0f);
+                    return std::clamp(std::log(hz / 0.05f) / std::log(1200.0f), 0.0f, 1.0f);
+                })));
 
         grpMod->addChild(std::make_unique<juce::AudioParameterInt>(
             juce::ParameterID{pid::kLfoSync[l], 1}, pfx + "Sync", 0, 13, init.lfo[static_cast<size_t>(l)].syncDiv,
-            juce::AudioParameterIntAttributes().withStringFromValueFunction(
-                [](int v, int) { return juce::String(vanguard::syncDivName(v)); })));
+            juce::AudioParameterIntAttributes()
+                .withStringFromValueFunction([](int v, int) { return juce::String(vanguard::syncDivName(v)); })
+                .withValueFromStringFunction([matchChoiceInt](const juce::String &s) {
+                    return matchChoiceInt(s, 0, 13, &vanguard::syncDivName);
+                })));
 
         grpMod->addChild(std::make_unique<juce::AudioParameterFloat>(
             juce::ParameterID{pid::kLfoPitch[l], 1}, pfx + "-> Pitch",
@@ -305,32 +430,61 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout
     grpPerf->addChild(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{pid::kArpHold, 1}, "Arp Hold", init.arp.hold));
     grpPerf->addChild(std::make_unique<juce::AudioParameterInt>(
         juce::ParameterID{pid::kArpMode, 1}, "Arp Mode", 0, 4, init.arp.mode,
-        juce::AudioParameterIntAttributes().withStringFromValueFunction(
-            [](int v, int) { return juce::String(vanguard::arpModeName(v)); })));
+        juce::AudioParameterIntAttributes()
+            .withStringFromValueFunction([](int v, int) { return juce::String(vanguard::arpModeName(v)); })
+            .withValueFromStringFunction([matchChoiceInt](const juce::String &s) {
+                return matchChoiceInt(s, 0, 4, &vanguard::arpModeName);
+            })));
     grpPerf->addChild(std::make_unique<juce::AudioParameterInt>(
         juce::ParameterID{pid::kArpOctaves, 1}, "Arp Octaves", 1, 5, init.arp.octaves,
-        juce::AudioParameterIntAttributes().withStringFromValueFunction(
-            [](int v, int) { return juce::String(v) + " Oct"; })));
+        juce::AudioParameterIntAttributes()
+            .withStringFromValueFunction([](int v, int) { return juce::String(v) + " Oct"; })
+            .withValueFromStringFunction([](const juce::String &s) {
+                return std::clamp(s.trim().retainCharacters("0123456789").getIntValue(), 1, 5);
+            })));
     grpPerf->addChild(std::make_unique<juce::AudioParameterInt>(
         juce::ParameterID{pid::kArpSync, 1}, "Arp Sync Rate", 1, 13, init.arp.syncDiv,
-        juce::AudioParameterIntAttributes().withStringFromValueFunction(
-            [](int v, int) { return juce::String(vanguard::syncDivName(v)); })));
+        juce::AudioParameterIntAttributes()
+            .withStringFromValueFunction([](int v, int) { return juce::String(vanguard::syncDivName(v)); })
+            .withValueFromStringFunction([matchChoiceInt](const juce::String &s) {
+                return matchChoiceInt(s, 1, 13, &vanguard::syncDivName);
+            })));
     grpPerf->addChild(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID{pid::kArpGate, 1}, "Arp Gate Length",
-        juce::NormalisableRange<float>(0.25f, 1.0f, 0.01f), init.arp.gate, pctAttr()));
+        juce::NormalisableRange<float>(0.25f, 1.0f, 0.01f), init.arp.gate,
+        juce::AudioParameterFloatAttributes()
+            .withStringFromValueFunction([](float v, int) { return juce::String(juce::roundToInt(v * 100.0f)) + "%"; })
+            .withValueFromStringFunction([parseNum](const juce::String &s) {
+                const float raw = parseNum(s);
+                const float val = (s.containsChar('%') || raw > 1.0f) ? (raw * 0.01f) : raw;
+                return std::clamp(val, 0.25f, 1.0f);
+            })));
 
     grpPerf->addChild(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{pid::kGateOn, 1}, "Trancegate On", init.gate.on));
     grpPerf->addChild(std::make_unique<juce::AudioParameterInt>(
         juce::ParameterID{pid::kGateSpeed, 1}, "Trancegate Speed", 0, 3, init.gate.speedDiv,
-        juce::AudioParameterIntAttributes().withStringFromValueFunction([](int v, int) {
-            static constexpr const char *kSpd[4] = {"1/8", "1/16", "1/16T", "1/32"};
-            return juce::String(kSpd[std::clamp(v, 0, 3)]);
-        })));
+        juce::AudioParameterIntAttributes()
+            .withStringFromValueFunction([](int v, int) {
+                static constexpr const char *kSpd[4] = {"1/8", "1/16", "1/16T", "1/32"};
+                return juce::String(kSpd[std::clamp(v, 0, 3)]);
+            })
+            .withValueFromStringFunction([](const juce::String &s) {
+                const auto t = s.trim().toLowerCase();
+                if (t == "1/32" || t == "3") return 3;
+                if (t == "1/16t" || t == "2") return 2;
+                if (t == "1/16" || t == "1") return 1;
+                if (t == "1/8" || t == "0") return 0;
+                return std::clamp(t.getIntValue(), 0, 3);
+            })));
     grpPerf->addChild(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{pid::kGateStereo, 1}, "Trancegate Stereo L/R", init.gate.stereo));
     grpPerf->addChild(std::make_unique<juce::AudioParameterInt>(
         juce::ParameterID{pid::kGateSteps, 1}, "Trancegate Length", 0, 1, 0,
-        juce::AudioParameterIntAttributes().withStringFromValueFunction(
-            [](int v, int) { return (v == 0) ? juce::String("16 Steps") : juce::String("32 Steps"); })));
+        juce::AudioParameterIntAttributes()
+            .withStringFromValueFunction([](int v, int) { return (v == 0) ? juce::String("16 Steps") : juce::String("32 Steps"); })
+            .withValueFromStringFunction([](const juce::String &s) {
+                const auto t = s.trim().toLowerCase();
+                return (t.contains("32") || t == "1") ? 1 : 0;
+            })));
     grpPerf->addChild(std::make_unique<juce::AudioParameterInt>(
         juce::ParameterID{pid::kGateMaskL, 1}, "Trancegate Left Mask", 0, 65535, static_cast<int>(init.gate.maskL16)));
     grpPerf->addChild(std::make_unique<juce::AudioParameterInt>(
@@ -358,35 +512,61 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout
     grpFx->addChild(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{pid::kAmpDrive, 1}, "Amp Drive", juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), init.amp.drive, pctAttr()));
     grpFx->addChild(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{pid::kAmpVol, 1}, "Amp Volume", juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), init.amp.volume, pctAttr()));
     grpFx->addChild(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{pid::kAmpPan, 1}, "Amp Pan", juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), init.amp.pan,
-        juce::AudioParameterFloatAttributes().withStringFromValueFunction([](float v, int) {
-            const int p = juce::roundToInt((v - 0.5f) * 200.0f);
-            if (p == 0) return juce::String("C");
-            return (p < 0) ? (juce::String(-p) + "L") : (juce::String(p) + "R");
-        })));
+        juce::AudioParameterFloatAttributes()
+            .withStringFromValueFunction([](float v, int) {
+                const int p = juce::roundToInt((v - 0.5f) * 200.0f);
+                if (p == 0) return juce::String("C");
+                return (p < 0) ? (juce::String(-p) + "L") : (juce::String(p) + "R");
+            })
+            .withValueFromStringFunction([parseNum](const juce::String &s) {
+                const auto up = s.trim().toUpperCase();
+                if (up == "C" || up == "CENTER") return 0.5f;
+                const float mag = parseNum(up);
+                if (up.endsWithChar('L')) return std::clamp(0.5f - std::abs(mag) / 200.0f, 0.0f, 1.0f);
+                if (up.endsWithChar('R')) return std::clamp(0.5f + std::abs(mag) / 200.0f, 0.0f, 1.0f);
+                if (mag < 0.0f || mag > 1.0f) return std::clamp(0.5f + mag / 200.0f, 0.0f, 1.0f);
+                return std::clamp(mag, 0.0f, 1.0f);
+            })));
     grpFx->addChild(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{pid::kAmpSpread, 1}, "Stereo Spread", juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), init.amp.spread, pctAttr()));
     grpFx->addChild(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{pid::kAmpVel, 1}, "Amp Velocity", juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), init.amp.velSens, pctAttr()));
 
     grpFx->addChild(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{pid::kDlyOn, 1}, "Delay On", init.delay.on));
     grpFx->addChild(std::make_unique<juce::AudioParameterInt>(
         juce::ParameterID{pid::kDlyMode, 1}, "Delay Mode", 0, 3, init.delay.mode,
-        juce::AudioParameterIntAttributes().withStringFromValueFunction(
-            [](int v, int) { return juce::String(vanguard::delayModeName(v)); })));
+        juce::AudioParameterIntAttributes()
+            .withStringFromValueFunction([](int v, int) { return juce::String(vanguard::delayModeName(v)); })
+            .withValueFromStringFunction([matchChoiceInt](const juce::String &s) {
+                return matchChoiceInt(s, 0, 3, &vanguard::delayModeName);
+            })));
     grpFx->addChild(std::make_unique<juce::AudioParameterInt>(
         juce::ParameterID{pid::kDlyLeft, 1}, "Delay Left Sync", 1, 13, init.delay.leftSync,
-        juce::AudioParameterIntAttributes().withStringFromValueFunction(
-            [](int v, int) { return juce::String(vanguard::syncDivName(v)); })));
+        juce::AudioParameterIntAttributes()
+            .withStringFromValueFunction([](int v, int) { return juce::String(vanguard::syncDivName(v)); })
+            .withValueFromStringFunction([matchChoiceInt](const juce::String &s) {
+                return matchChoiceInt(s, 1, 13, &vanguard::syncDivName);
+            })));
     grpFx->addChild(std::make_unique<juce::AudioParameterInt>(
         juce::ParameterID{pid::kDlyRight, 1}, "Delay Right Sync", 1, 13, init.delay.rightSync,
-        juce::AudioParameterIntAttributes().withStringFromValueFunction(
-            [](int v, int) { return juce::String(vanguard::syncDivName(v)); })));
-    grpFx->addChild(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{pid::kDlyFb, 1}, "Delay Feedback", juce::NormalisableRange<float>(0.0f, 0.92f, 0.001f), init.delay.feedback, pctAttr()));
+        juce::AudioParameterIntAttributes()
+            .withStringFromValueFunction([](int v, int) { return juce::String(vanguard::syncDivName(v)); })
+            .withValueFromStringFunction([matchChoiceInt](const juce::String &s) {
+                return matchChoiceInt(s, 1, 13, &vanguard::syncDivName);
+            })));
+    grpFx->addChild(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{pid::kDlyFb, 1}, "Delay Feedback", juce::NormalisableRange<float>(0.0f, 0.92f, 0.001f), init.delay.feedback, pctAttr(0.92f)));
     grpFx->addChild(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{pid::kDlyWiden, 1}, "Delay Widen", juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), init.delay.widen, pctAttr()));
     grpFx->addChild(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{pid::kDlyDamp, 1}, "Delay Damping", juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), init.delay.damp, pctAttr()));
     grpFx->addChild(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{pid::kDlyMix, 1}, "Delay Mix", juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), init.delay.mix, pctAttr()));
 
     grpFx->addChild(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{pid::kRevOn, 1}, "Reverb On", init.reverb.on));
     grpFx->addChild(std::make_unique<juce::AudioParameterBool>(juce::ParameterID{pid::kRevLush, 1}, "Reverb Lush Hall", init.reverb.lushHall));
-    grpFx->addChild(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{pid::kRevPreDelay, 1}, "Reverb Pre-Delay", juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), init.reverb.preDelay, pctAttr()));
+    grpFx->addChild(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{pid::kRevPreDelay, 1}, "Reverb Pre-Delay", juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), init.reverb.preDelay,
+        juce::AudioParameterFloatAttributes()
+            .withStringFromValueFunction([](float v, int) { return juce::String(juce::roundToInt(v * 110.0f)) + " ms"; })
+            .withValueFromStringFunction([parseNum](const juce::String &s) {
+                const float raw = parseNum(s);
+                if (s.containsChar('%')) return std::clamp(raw * 0.01f, 0.0f, 1.0f);
+                return std::clamp((raw > 1.0f || s.toLowerCase().contains("ms")) ? (raw / 110.0f) : raw, 0.0f, 1.0f);
+            })));
     grpFx->addChild(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{pid::kRevSize, 1}, "Reverb Room Size", juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), init.reverb.roomSize, pctAttr()));
     grpFx->addChild(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{pid::kRevDamp, 1}, "Reverb Damping", juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), init.reverb.damp, pctAttr()));
     grpFx->addChild(std::make_unique<juce::AudioParameterFloat>(juce::ParameterID{pid::kRevWidth, 1}, "Reverb Stereo Width", juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), init.reverb.width, pctAttr()));
@@ -396,16 +576,26 @@ inline juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout
     // 6. Built-in Analog Unison (suite-standard group)
     layout.add(suite::createAnalogUnisonParamGroup());
 
-    // 7. Master & Macros
+    // 7. Master & Macros (8 wired performance macros)
+    static constexpr const char *kMacroTitles[8] = {
+        "Macro 1 Cutoff", "Macro 2 Resonance", "Macro 3 Fatness", "Macro 4 Env Mod",
+        "Macro 5 Drive", "Macro 6 Trancegate", "Macro 7 Delay", "Macro 8 Reverb"
+    };
     auto grpMaster = std::make_unique<juce::AudioProcessorParameterGroup>("grp_master", "Master & Macros", "|");
     grpMaster->addChild(std::make_unique<juce::AudioParameterFloat>(
         juce::ParameterID{pid::kMasterVolDb, 1}, "Master Volume",
         juce::NormalisableRange<float>(-36.0f, 6.0f, 0.1f), 0.0f,
-        juce::AudioParameterFloatAttributes().withStringFromValueFunction(
-            [](float v, int) { return juce::String(v, 1) + " dB"; })));
+        juce::AudioParameterFloatAttributes()
+            .withStringFromValueFunction([](float v, int) {
+                const float clean = (std::abs(v) < 0.05f) ? 0.0f : v;
+                return juce::String(clean, 1) + " dB";
+            })
+            .withValueFromStringFunction([parseNum](const juce::String &s) {
+                return std::clamp(parseNum(s), -36.0f, 6.0f);
+            })));
     for (int m = 0; m < 8; ++m) {
         grpMaster->addChild(std::make_unique<juce::AudioParameterFloat>(
-            juce::ParameterID{macroParamId(m), 1}, "Macro " + juce::String(m + 1),
+            juce::ParameterID{macroParamId(m), 1}, kMacroTitles[m],
             juce::NormalisableRange<float>(0.0f, 1.0f, 0.001f), 0.0f, pctAttr()));
     }
     layout.add(std::move(grpMaster));

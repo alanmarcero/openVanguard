@@ -59,6 +59,12 @@ public:
 
     void setUnisonParams(const UnisonParams &u) noexcept { unison_ = u; }
     const UnisonParams &unisonParams() const noexcept { return unison_; }
+    void setVoicePriorityParams(int stealPriority, int monoNotePriority, float baseVintageDrift) noexcept
+    {
+        voiceStealPriority_ = (stealPriority < 0) ? 0 : ((stealPriority > 3) ? 3 : stealPriority);
+        monoNotePriority_ = (monoNotePriority < 0) ? 0 : ((monoNotePriority > 2) ? 2 : monoNotePriority);
+        baseVintageDrift_ = (baseVintageDrift < 0.0f) ? 0.0f : ((baseVintageDrift > 1.0f) ? 1.0f : baseVintageDrift);
+    }
 
     void setHostTransport(double bpm, bool isPlaying, double ppqPosition) noexcept;
     void setTuningTable(const std::array<float, 128> &midiNoteTable) noexcept;
@@ -228,6 +234,9 @@ private:
 
     VanguardPatch patch_;
     UnisonParams unison_{};
+    int voiceStealPriority_ = 0; // 0=Oldest, 1=Quietest, 2=Lowest, 3=Highest
+    int monoNotePriority_ = 0;   // 0=Last, 1=Low, 2=High
+    float baseVintageDrift_ = 0.0f;
     std::array<float, 128> tuningNotes_{};
 
     std::array<Voice, kMaxVoices> voices_{};

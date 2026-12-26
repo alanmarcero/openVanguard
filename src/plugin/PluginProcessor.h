@@ -95,12 +95,25 @@ public:
     bool importBankOrPatchFile(const juce::File &file, juce::String &outMessage);
     bool exportCurrentPatchFxp(const juce::File &file) const;
     bool exportCurrentBankFxb(const juce::File &file) const;
+    bool exportBankByIdFxb(const juce::String &bankId, const juce::File &file) const;
+    bool exportUserBanksZip(const juce::File &zipFile) const;
     void selectBankPatch(const juce::String &bankId, int slotIndex);
     void stepPatch(int delta);
     void loadInitPatch();
     void loadMutatedPatch(float amount01);
     void revertCurrentPatch();
     void saveUserPatchAs(const juce::String &patchName, const juce::String &category);
+    void savePatchToUserBank(const juce::String &patchName, const juce::String &category,
+                             bool saveAsNew, const juce::String &preferredBankId = {});
+    void createUserBank(const juce::String &bankName);
+    void renameUserBank(const juce::String &bankId, const juce::String &newName);
+    void duplicateUserBank(const juce::String &bankId);
+    void deleteUserBank(const juce::String &bankId);
+    void renameUserPatch(const juce::String &bankId, int slotIndex, const juce::String &newName);
+    void duplicateUserPatch(const juce::String &bankId, int slotIndex);
+    void deleteUserPatch(const juce::String &bankId, int slotIndex);
+    void copyPatchToClipboard();
+    void pastePatchFromClipboard();
     void rescanUserBanks();
 
     // Toolbar Drag WAV & Drag MIDI (SUITE-040)
@@ -263,6 +276,8 @@ private:
     juce::String currentBankId_{"vanguard_alan_m"};
     int currentPatchIdx_ = 0;
     vanguard::VanguardPatch loadedBasePatch_;
+    vanguard::VanguardPatch clipboardPatch_;
+    bool hasClipboardPatch_ = false;
 
     std::atomic<bool> suppressListener_{false};
     std::atomic<bool> patchDirty_{false};
@@ -276,6 +291,8 @@ private:
     double sampleRate_ = 48000.0;
     uint64_t rtHeldLo_ = 0u;
     uint64_t rtHeldHi_ = 0u;
+    std::array<std::array<int8_t, 128>, 16> rtActiveNoteMap_{};
+    bool bypassReleased_ = false;
     int rtPitchBend14_ = 8192;
     int rtModWheel7_ = 0;
     int rtBankMsb_ = 0;
@@ -284,6 +301,8 @@ private:
     bool rtMidiOutEnabled_ = false;
     std::array<float, vanguard::kNumVgrdParams> rtRawVgrd_{};
     bool rtHasRawVgrd_ = false;
+
+    void clearActiveNoteMapRt() noexcept;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(OpenVanguardProcessor)
 };

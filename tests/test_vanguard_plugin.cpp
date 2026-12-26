@@ -215,6 +215,89 @@ int main()
             juce::PopupMenu::dismissAllActiveMenus();
             check(proc->currentPatchIndex() == patchBefore, "SUITE-039: Right-click and Alt-click do not fire toolbar buttons");
         }
+
+        // 8. Parameter StringFromValue / ValueFromString round-trip, Scale Lock note-off tracking, Mono bus & Bypass
+        {
+            int badFormatCount = 0;
+            for (auto *rawP : proc->getParameters()) {
+                auto *rp = dynamic_cast<juce::RangedAudioParameter *>(rawP);
+                if (rp == nullptr)
+                    continue;
+                for (float n : {0.0f, 0.5f, 1.0f}) {
+                    const juce::String txt = rp->getText(n, 64);
+                    if (txt.isEmpty() || txt.contains("-0.0") || txt.contains("-0 "))
+                        ++badFormatCount;
+                    const float parsed = rp->getValueForText(txt);
+                    if (!std::isfinite(parsed) || parsed < -0.001f || parsed > 1.001f)
+                        ++badFormatCount;
+                }
+            }
+            check(badFormatCount == 0, "All openVanguard parameters format cleanly (no -0.0) and parse ValueFromString");
+
+            // Scale Lock mid-hold change must release the originally triggered mapped note (zero stuck voices)
+            auto pScale = std::make_unique<vanguard_plugin::OpenVanguardProcessor>(opts);
+            pScale->prepareToPlay(48000.0, 256);
+            pScale->loadInitPatch();
+            auto s = pScale->extendedSettings();
+            s.rt.scaleLockRoot = 0; // C
+            s.rt.scaleLockType = static_cast<int>(suite::ScaleLockType::Major);
+            pScale->applyExtendedSettings(s);
+
+            juce::AudioBuffer<float> buf(2, 256);
+            juce::MidiBuffer m;
+            m.addEvent(juce::MidiMessage::noteOn(1, 61, static_cast<juce::uint8>(110)), 0); // C#4 snaps to C4/D4
+            pScale->processBlock(buf, m);
+            check(buf.getMagnitude(0, 256) > 0.005f, "Scale-locked NoteOn renders audio");
+
+            // Change scale root mid-hold before NoteOff
+            s.rt.scaleLockRoot = 1;
+            s.rt.scaleLockType = static_cast<int>(suite::ScaleLockType::MinorPentatonic);
+            pScale->applyExtendedSettings(s);
+
+            m.clear();
+            m.addEvent(juce::MidiMessage::noteOff(1, 61), 0);
+            buf.clear();
+            pScale->processBlock(buf, m);
+            check(pScale->readTelemetry().heldNotesLo == 0u, "Scale Lock mid-hold change clears held note immediately");
+            m.clear();
+            for (int b = 0; b < 180; ++b) {
+                buf.clear();
+                pScale->processBlock(buf, m);
+            }
+            check(pScale->readTelemetry().engine.activeVoices == 0, "Scale Lock mid-hold change releases voice with 0 stuck notes");
+
+            // Mono-bus (1-channel) rendering & processBlockBypassed reset
+            juce::AudioBuffer<float> monoBuf(1, 256);
+            m.addEvent(juce::MidiMessage::noteOn(1, 60, static_cast<juce::uint8>(112)), 0);
+            pScale->processBlock(monoBuf, m);
+            check(monoBuf.getMagnitude(0, 256) > 0.005f, "Mono 1-channel bus folddown renders audible audio");
+
+            m.clear();
+            monoBuf.clear();
+            pScale->processBlockBypassed(monoBuf, m);
+            check(monoBuf.getMagnitude(0, 256) == 0.0f && pScale->readTelemetry().heldNotesLo == 0u,
+                  "processBlockBypassed clears output, silences voices, and clears heldNotesMask");
+
+            // 9. Patch & Bank Management CRUD (Create/Rename/Duplicate/Delete Bank, Patch Save/Rename/Duplicate/Delete, Copy/Paste, Zip Pack)
+            proc->createUserBank("Trance Vault");
+            const auto createdBankId = proc->currentBankId();
+            check(createdBankId != "vanguard_alan_m", "createUserBank creates and selects new user bank");
+            proc->savePatchToUserBank("LD Euphoria", "Lead", true, createdBankId);
+            check(proc->currentPatchName() == "LD Euphoria", "savePatchToUserBank stores patch in selected user bank");
+            proc->renameUserPatch(createdBankId, proc->currentPatchIndex(), "LD Euphoria V2");
+            check(proc->currentPatchName() == "LD Euphoria V2", "renameUserPatch updates patch name on disk and memory");
+            proc->copyPatchToClipboard();
+            proc->loadInitPatch();
+            proc->pastePatchFromClipboard();
+            check(proc->currentPatchName() == "LD Euphoria V2", "copyPatchToClipboard / pastePatchFromClipboard round-trips patch");
+            proc->duplicateUserPatch(createdBankId, 1);
+            proc->duplicateUserBank(createdBankId);
+            const auto zipOut = tmpDir.getChildFile("vanguard_pack.zip");
+            check(proc->exportUserBanksZip(zipOut) && zipOut.existsAsFile() && zipOut.getSize() > 128,
+                  "exportUserBanksZip packages user banks and patch-db.json");
+            proc->renameUserBank(createdBankId, "Trance Vault Renamed");
+            proc->deleteUserBank(proc->currentBankId());
+        }
     }
 
     tmpDir.deleteRecursively();

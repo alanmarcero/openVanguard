@@ -210,7 +210,7 @@ int VanguardEngine::allocateVoiceSlot() noexcept
             return i;
     }
 
-    // 2. Quietest releasing voice
+    // 2. Quietest releasing voice (or direct steal priority when all voices held)
     int bestRelease = -1;
     double lowestRelLevel = 1e9;
     for (int i = 0; i < pool; ++i) {
@@ -223,16 +223,19 @@ int VanguardEngine::allocateVoiceSlot() noexcept
     if (bestRelease >= 0)
         return bestRelease;
 
-    // 3. Oldest active voice
-    int oldest = 0;
-    uint64_t minAge = voices_[0].age;
+    // 3. Active voice steal according to configured voiceStealPriority_
+    int chosen = 0;
     for (int i = 1; i < pool; ++i) {
-        if (voices_[static_cast<size_t>(i)].age < minAge) {
-            minAge = voices_[static_cast<size_t>(i)].age;
-            oldest = i;
-        }
+        const auto &cand = voices_[static_cast<size_t>(i)];
+        const auto &cur = voices_[static_cast<size_t>(chosen)];
+        const bool take = (voiceStealPriority_ == 1) ? (cand.env1.level < cur.env1.level)
+                        : (voiceStealPriority_ == 2) ? (cand.midiNote < cur.midiNote)
+                        : (voiceStealPriority_ == 3) ? (cand.midiNote > cur.midiNote)
+                                                     : (cand.age < cur.age);
+        if (take)
+            chosen = i;
     }
-    return oldest;
+    return chosen;
 }
 
 void VanguardEngine::internalVoiceNoteOn(int midiNote, float velocity01, bool fromArp) noexcept
@@ -267,12 +270,26 @@ void VanguardEngine::internalVoiceNoteOn(int midiNote, float velocity01, bool fr
         if (monoStackCount_ < static_cast<int>(monoStack_.size()))
             monoStack_[static_cast<size_t>(monoStackCount_++)] = {note, vel};
 
+        int playNote = note;
+        float playVel = vel;
+        if (monoNotePriority_ != 0 && monoStackCount_ > 0) {
+            int bestIdx = monoStackCount_ - 1;
+            for (int i = 0; i < monoStackCount_; ++i) {
+                const int n = monoStack_[static_cast<size_t>(i)].note;
+                const int bn = monoStack_[static_cast<size_t>(bestIdx)].note;
+                if ((monoNotePriority_ == 1 && n < bn) || (monoNotePriority_ == 2 && n > bn))
+                    bestIdx = i;
+            }
+            playNote = monoStack_[static_cast<size_t>(bestIdx)].note;
+            playVel = monoStack_[static_cast<size_t>(bestIdx)].velocity;
+        }
+
         const bool legatoOverlap = isLegato && anyHeldBefore;
         const float startPitch = (patch_.glideTime > 0.005f && hasLastMonoPitch_)
             ? lastMonoPitch_
             : ((patch_.glideTime > 0.005f && patch_.glideOffset > 0)
-                   ? static_cast<float>(note - patch_.glideOffset)
-                   : static_cast<float>(note));
+                   ? static_cast<float>(playNote - patch_.glideOffset)
+                   : static_cast<float>(playNote));
 
         for (int s = 0; s < kMaxVoices; ++s) {
             auto &v = voices_[static_cast<size_t>(s)];
@@ -289,16 +306,16 @@ void VanguardEngine::internalVoiceNoteOn(int midiNote, float velocity01, bool fr
             v.gate = true;
             v.sustained = false;
             v.fromArp = fromArp;
-            v.midiNote = note;
+            v.midiNote = playNote;
             v.unisonSlot = s;
             v.unisonCount = stackCount;
             v.age = ++voiceAgeSeq_;
-            v.velocity = vel;
-            v.targetPitchNote = static_cast<float>(note);
+            v.velocity = playVel;
+            v.targetPitchNote = static_cast<float>(playNote);
             v.currentPitchNote = (wasActive && legatoOverlap) ? v.currentPitchNote : startPitch;
             if (!legatoOverlap || !wasActive) {
                 for (int o = 0; o < 3; ++o)
-                    v.oscs[static_cast<size_t>(o)].triggerNote(patch_.freePhase, static_cast<uint32_t>(note * 13 + s));
+                    v.oscs[static_cast<size_t>(o)].triggerNote(patch_.freePhase, static_cast<uint32_t>(playNote * 13 + s));
                 for (int l = 0; l < 3; ++l) {
                     if (patch_.lfo[static_cast<size_t>(l)].retrig)
                         v.lfos[static_cast<size_t>(l)].phase = 0.0f;
@@ -307,7 +324,7 @@ void VanguardEngine::internalVoiceNoteOn(int midiNote, float velocity01, bool fr
             v.env1.trigger(legatoOverlap && wasActive);
             v.env2.trigger(legatoOverlap && wasActive);
         }
-        lastMonoPitch_ = static_cast<float>(note);
+        lastMonoPitch_ = static_cast<float>(playNote);
         hasLastMonoPitch_ = true;
         return;
     }
@@ -378,7 +395,16 @@ void VanguardEngine::internalVoiceNoteOff(int midiNote, bool fromArp) noexcept
             }
         }
         if (monoStackCount_ > 0) {
-            const auto &top = monoStack_[static_cast<size_t>(monoStackCount_ - 1)];
+            int bestIdx = monoStackCount_ - 1;
+            if (monoNotePriority_ != 0) {
+                for (int i = 0; i < monoStackCount_; ++i) {
+                    const int n = monoStack_[static_cast<size_t>(i)].note;
+                    const int bn = monoStack_[static_cast<size_t>(bestIdx)].note;
+                    if ((monoNotePriority_ == 1 && n < bn) || (monoNotePriority_ == 2 && n > bn))
+                        bestIdx = i;
+                }
+            }
+            const auto &top = monoStack_[static_cast<size_t>(bestIdx)];
             for (auto &v : voices_) {
                 if (v.active && v.gate) {
                     v.midiNote = top.note;
@@ -644,6 +670,9 @@ void VanguardEngine::renderVoiceSubSpan(float *outL, float *outR, int startSampl
                 uniPitchOffset = slotPos * uniDetuneSemis + drift + cardPitchTrim;
                 uniCutTrimOct = uniAnalogAmt * 0.075f * unisonCardTrim(v.cardId, 2u);
                 uniVcaTrim = 1.0f + uniAnalogAmt * 0.045f * unisonCardTrim(v.cardId, 3u);
+            } else if (baseVintageDrift_ > 0.001f) {
+                uniPitchOffset = baseVintageDrift_ * 0.032f * unisonHermiteWander(v.cardId, tNow);
+                uniCutTrimOct = baseVintageDrift_ * 0.055f * unisonCardTrim(v.cardId, 2u);
             }
 
             const float baseNote = v.currentPitchNote

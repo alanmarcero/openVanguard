@@ -718,7 +718,10 @@ public:
                     break;
                 }
             }
-            const float normScale = 0.90f / std::max(0.25f, livePeak);
+            float windowPeak = 0.22f;
+            for (int i = 0; i < 128; ++i)
+                windowPeak = std::max(windowPeak, std::abs(tele.engine.scope[static_cast<size_t>((trig + i) & 255)]));
+            const float normScale = 0.88f / windowPeak;
             for (int i = 0; i < 128; ++i)
                 scopePts_[static_cast<size_t>(i)] = std::clamp(tele.engine.scope[static_cast<size_t>((trig + i) & 255)] * normScale, -1.0f, 1.0f);
         } else {
@@ -810,11 +813,12 @@ public:
 
         // --- LEFT PANE: 3-Oscillator Summing Scope ---
         drawGraticule(g, scopeRect_, "3-OSC SUMMING SCOPE");
+        const auto scopePlot = scopeRect_.withTrimmedTop(11.0f).reduced(1.5f, 2.5f);
         juce::Path scopePath;
         for (size_t i = 0; i < scopePts_.size(); ++i) {
-            const float px = scopeRect_.getX()
-                           + (static_cast<float>(i) / static_cast<float>(scopePts_.size() - 1)) * scopeRect_.getWidth();
-            const float py = scopeRect_.getCentreY() - scopePts_[i] * (scopeRect_.getHeight() * 0.37f);
+            const float px = scopePlot.getX()
+                           + (static_cast<float>(i) / static_cast<float>(scopePts_.size() - 1)) * scopePlot.getWidth();
+            const float py = scopePlot.getCentreY() - scopePts_[i] * (scopePlot.getHeight() * 0.44f);
             if (i == 0)
                 scopePath.startNewSubPath(px, py);
             else

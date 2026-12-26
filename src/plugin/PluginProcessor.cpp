@@ -345,6 +345,42 @@ vanguard::VanguardPatch OpenVanguardProcessor::readPatchRt() const noexcept
     p.reverb.width = std::clamp(refs_.revWidth.read(), 0.0f, 1.0f);
     p.reverb.mix = std::clamp(refs_.revMix.read(), 0.0f, 1.0f);
 
+    // Performance Macros 1..8 (additive offsets when non-zero; 0.0 preserves exact patch state)
+    const float mCut   = std::clamp(refs_.macros[0].read(), 0.0f, 1.0f);
+    const float mRes   = std::clamp(refs_.macros[1].read(), 0.0f, 1.0f);
+    const float mFat   = std::clamp(refs_.macros[2].read(), 0.0f, 1.0f);
+    const float mEnv   = std::clamp(refs_.macros[3].read(), 0.0f, 1.0f);
+    const float mDrv   = std::clamp(refs_.macros[4].read(), 0.0f, 1.0f);
+    const float mGate  = std::clamp(refs_.macros[5].read(), 0.0f, 1.0f);
+    const float mDly   = std::clamp(refs_.macros[6].read(), 0.0f, 1.0f);
+    const float mRev   = std::clamp(refs_.macros[7].read(), 0.0f, 1.0f);
+    if (mCut > 0.0005f)  p.filter.cutoffHz = std::clamp(p.filter.cutoffHz * std::exp2(mCut * 4.0f), 20.0f, 20000.0f);
+    if (mRes > 0.0005f)  p.filter.resonance = std::clamp(p.filter.resonance + mRes * 0.65f, 0.0f, 1.0f);
+    if (mFat > 0.0005f) {
+        p.fatness = std::clamp(p.fatness + mFat * 0.85f, 0.0f, 1.0f);
+        p.vcsVoices = std::max(p.vcsVoices, 2 + static_cast<int>(std::lround(mFat * 6.0f)));
+    }
+    if (mEnv > 0.0005f) {
+        p.env1.toCutoff = std::clamp(p.env1.toCutoff + mEnv * 0.35f, -1.0f, 1.0f);
+        p.env2.toCutoff = std::clamp(p.env2.toCutoff + mEnv * 0.55f, -1.0f, 1.0f);
+    }
+    if (mDrv > 0.0005f) {
+        p.filter.drive = std::clamp(p.filter.drive + mDrv * 0.60f, 0.0f, 1.0f);
+        p.amp.drive = std::clamp(p.amp.drive + mDrv * 0.55f, 0.0f, 1.0f);
+    }
+    if (mGate > 0.0005f) {
+        p.gate.on = true;
+        p.gate.mix = std::clamp(std::max(p.gate.mix, mGate), 0.0f, 1.0f);
+    }
+    if (mDly > 0.0005f) {
+        p.delay.on = true;
+        p.delay.mix = std::clamp(p.delay.mix + mDly * 0.60f, 0.0f, 1.0f);
+    }
+    if (mRev > 0.0005f) {
+        p.reverb.on = true;
+        p.reverb.mix = std::clamp(p.reverb.mix + mRev * 0.65f, 0.0f, 1.0f);
+    }
+
     return p;
 }
 
@@ -472,9 +508,17 @@ void OpenVanguardProcessor::applyPatchToApvts(const vanguard::VanguardPatch &p, 
     suppressListener_.store(false, std::memory_order_release);
 }
 
+void OpenVanguardProcessor::clearActiveNoteMapRt() noexcept
+{
+    for (auto &ch : rtActiveNoteMap_)
+        ch.fill(-1);
+}
+
 void OpenVanguardProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 {
     sampleRate_ = (std::isfinite(sampleRate) && sampleRate >= 8000.0) ? sampleRate : 48000.0;
+    clearActiveNoteMapRt();
+    bypassReleased_ = false;
     engine_.prepare(sampleRate_, std::max(64, samplesPerBlock));
     postFx_.prepare(sampleRate_);
     limiter_.prepare(sampleRate_);
@@ -484,6 +528,9 @@ void OpenVanguardProcessor::prepareToPlay(double sampleRate, int samplesPerBlock
 
 void OpenVanguardProcessor::releaseResources()
 {
+    clearActiveNoteMapRt();
+    rtHeldLo_ = 0u;
+    rtHeldHi_ = 0u;
     engine_.allSoundOff();
     postFx_.reset();
     limiter_.reset();
@@ -491,7 +538,10 @@ void OpenVanguardProcessor::releaseResources()
 
 bool OpenVanguardProcessor::isBusesLayoutSupported(const BusesLayout &layouts) const
 {
-    return layouts.getMainOutputChannelSet() == juce::AudioChannelSet::stereo();
+    if (!layouts.getMainInputChannelSet().isDisabled())
+        return false;
+    const auto out = layouts.getMainOutputChannelSet();
+    return out == juce::AudioChannelSet::stereo() || out == juce::AudioChannelSet::mono();
 }
 
 void OpenVanguardProcessor::arpMidiOutTrampoline(void *ctx, int sampleOffset, int midiNote, float vel01, bool isNoteOn) noexcept
@@ -544,6 +594,7 @@ void OpenVanguardProcessor::drainUiCommandsRt() noexcept
             case UiCmd::Type::Panic:
                 rtHeldLo_ = 0u;
                 rtHeldHi_ = 0u;
+                clearActiveNoteMapRt();
                 engine_.allSoundOff();
                 postFx_.reset();
                 limiter_.reset();
@@ -558,18 +609,31 @@ void OpenVanguardProcessor::handleMidiEventRt(const juce::MidiMessage &msg) noex
     if (rtCfg.midiChannelFilter > 0 && msg.getChannel() > 0 && msg.getChannel() != rtCfg.midiChannelFilter)
         return;
 
+    const int ch = std::clamp(msg.getChannel() - 1, 0, 15);
+    const auto scaleType = static_cast<suite::ScaleLockType>(std::clamp(rtCfg.scaleLockType, 0, 11));
+
     if (msg.isNoteOn()) {
-        const int note = msg.getNoteNumber();
+        const int rawNote = std::clamp(msg.getNoteNumber(), 0, 127);
+        const int prevMapped = rtActiveNoteMap_[static_cast<size_t>(ch)][static_cast<size_t>(rawNote)];
+        if (prevMapped >= 0) {
+            updateHeldBitmaskRt(prevMapped, false);
+            engine_.noteOff(prevMapped, ch);
+        }
+        const int note = suite::applyScaleLock(rawNote, rtCfg.scaleLockRoot, scaleType);
+        rtActiveNoteMap_[static_cast<size_t>(ch)][static_cast<size_t>(rawNote)] = static_cast<int8_t>(note);
         const float rawVel = static_cast<float>(msg.getVelocity()) / 127.0f;
         const float shapedVel = suite::shapeCurve01(rawVel, rtCfg.velocityCurve);
         updateHeldBitmaskRt(note, true);
-        engine_.noteOn(note, std::max(0.01f, shapedVel), msg.getChannel() - 1);
+        engine_.noteOn(note, std::max(0.01f, shapedVel), ch);
         return;
     }
     if (msg.isNoteOff()) {
-        const int note = msg.getNoteNumber();
+        const int rawNote = std::clamp(msg.getNoteNumber(), 0, 127);
+        const int prevMapped = rtActiveNoteMap_[static_cast<size_t>(ch)][static_cast<size_t>(rawNote)];
+        const int note = (prevMapped >= 0) ? prevMapped : suite::applyScaleLock(rawNote, rtCfg.scaleLockRoot, scaleType);
+        rtActiveNoteMap_[static_cast<size_t>(ch)][static_cast<size_t>(rawNote)] = -1;
         updateHeldBitmaskRt(note, false);
-        engine_.noteOff(note, msg.getChannel() - 1);
+        engine_.noteOff(note, ch);
         return;
     }
     if (msg.isPitchWheel()) {
@@ -614,6 +678,7 @@ void OpenVanguardProcessor::handleMidiEventRt(const juce::MidiMessage &msg) noex
         if (cc == 120) {
             rtHeldLo_ = 0u;
             rtHeldHi_ = 0u;
+            clearActiveNoteMapRt();
             engine_.allSoundOff();
             postFx_.reset();
             limiter_.reset();
@@ -622,6 +687,7 @@ void OpenVanguardProcessor::handleMidiEventRt(const juce::MidiMessage &msg) noex
         if (cc == 123) {
             rtHeldLo_ = 0u;
             rtHeldHi_ = 0u;
+            clearActiveNoteMapRt();
             engine_.allNotesOff();
             return;
         }
@@ -636,11 +702,13 @@ void OpenVanguardProcessor::handleMidiEventRt(const juce::MidiMessage &msg) noex
 void OpenVanguardProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce::MidiBuffer &midiMessages)
 {
     juce::ScopedNoDenormals noDenormals;
+    bypassReleased_ = false;
     const double t0 = juce::Time::getMillisecondCounterHiRes();
 
     const int numSamples = buffer.getNumSamples();
+    const int numChannels = buffer.getNumChannels();
     const auto &rtCfg = rtSettingsBuf_.read();
-    rtMidiOutEnabled_ = (wrapperType != wrapperType_Standalone);
+    rtMidiOutEnabled_ = (wrapperType != wrapperType_Standalone) && rtCfg.midiOutEnabled;
     arpMidiOutScratch_.clear();
 
     // Host transport sync
@@ -658,6 +726,7 @@ void OpenVanguardProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce:
     }
     engine_.setHostTransport(bpm, playing, ppq);
     engine_.setTuningTable(tuningBuf_.read());
+    engine_.setVoicePriorityParams(rtCfg.voiceStealPriority, rtCfg.notePriority, rtCfg.vintageDrift);
 
     // Sync patch + Built-in Analog Unison params into engine
     auto activePatch = readPatchRt();
@@ -665,6 +734,8 @@ void OpenVanguardProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce:
         activePatch.bendRange = rtCfg.pitchBendRangeOverride;
     if (rtCfg.polyphonyLimit > 0)
         activePatch.maxPolyphony = std::clamp(rtCfg.polyphonyLimit, 1, vanguard::VanguardEngine::kMaxVoices);
+    if (rtCfg.voiceSpread > 0.001f)
+        activePatch.amp.spread = std::clamp(activePatch.amp.spread + rtCfg.voiceSpread * 0.5f, 0.0f, 1.0f);
     engine_.setPatch(activePatch);
 
     const auto uniSuite = unisonRefs_.read();
@@ -681,7 +752,7 @@ void OpenVanguardProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce:
     drainUiCommandsRt();
 
     // Zero-sample block invariant (SUITE-007): process all MIDI events & sample-0 Arp state cleanly!
-    if (numSamples <= 0 || buffer.getNumChannels() < 1) {
+    if (numSamples <= 0 || numChannels < 1) {
         for (const auto meta : midiMessages)
             handleMidiEventRt(meta.getMessage());
         midiMessages.clear();
@@ -693,40 +764,57 @@ void OpenVanguardProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce:
 
     buffer.clear();
     float *outL = buffer.getWritePointer(0);
-    float *outR = (buffer.getNumChannels() > 1) ? buffer.getWritePointer(1) : outL;
+    float *outR = (numChannels > 1) ? buffer.getWritePointer(1) : nullptr;
 
-    // Sample-accurate MIDI chunking
+    // Sample-accurate MIDI chunking (with zero-allocation mono folddown when numChannels == 1)
+    auto renderSpan = [&](int start, int len) noexcept {
+        if (len <= 0)
+            return;
+        if (outR != nullptr) {
+            engine_.renderBlock(outL + start, outR + start, len);
+            return;
+        }
+        std::array<float, 256> tmpL{}, tmpR{};
+        int done = 0;
+        while (done < len) {
+            const int chunk = std::min(256, len - done);
+            engine_.renderBlock(tmpL.data(), tmpR.data(), chunk);
+            for (int i = 0; i < chunk; ++i)
+                outL[start + done + i] = 0.5f * (tmpL[static_cast<size_t>(i)] + tmpR[static_cast<size_t>(i)]);
+            done += chunk;
+        }
+    };
+
     int cursor = 0;
     for (const auto meta : midiMessages) {
         const int evSample = std::clamp(meta.samplePosition, 0, numSamples);
         if (evSample > cursor) {
-            engine_.renderBlock(outL + cursor, outR + cursor, evSample - cursor);
+            renderSpan(cursor, evSample - cursor);
             cursor = evSample;
         }
         handleMidiEventRt(meta.getMessage());
     }
     if (cursor < numSamples)
-        engine_.renderBlock(outL + cursor, outR + cursor, numSamples - cursor);
+        renderSpan(cursor, numSamples - cursor);
 
     midiMessages.clear();
     if (!arpMidiOutScratch_.isEmpty())
         midiMessages.swapWith(arpMidiOutScratch_);
 
-    // Optional studio Post-FX Rack (bypassed by default)
+    float *fxR = (outR != nullptr) ? outR : outL;
     if (rtCfg.postFx.enabled)
-        postFx_.process(outL, outR, numSamples, rtCfg.postFx, bpm);
+        postFx_.process(outL, fxR, numSamples, rtCfg.postFx, bpm);
 
-    // Output Safety Limiter + Master Volume
     const auto effLimMode = suite::SafetyLimiter::effectiveMode(rtCfg.limiterMode, rtCfg.zeroLatencyMode);
     limiter_.setMode(effLimMode);
     limiter_.setMasterVolumeDb(refs_.masterVolDb.read());
-    limiter_.process(outL, outR, numSamples);
+    limiter_.setCeilingDb(rtCfg.limiterCeilingDb);
+    limiter_.process(outL, fxR, numSamples);
 
-    // Standalone Metronome & WAV Recorder tap
     auto &bridge = suite::StandaloneAudioBridge::instance();
-    bridge.mixMetronomeIfEnabled(outL, outR, numSamples, sampleRate_);
-    const float *tapChans[2] = {outL, outR};
-    bridge.tapAudioBlock(tapChans, 2, numSamples);
+    bridge.mixMetronomeIfEnabled(outL, fxR, numSamples, sampleRate_);
+    const float *tapChans[2] = {outL, fxR};
+    bridge.tapAudioBlock(tapChans, (outR != nullptr) ? 2 : 1, numSamples);
 
     const double dtMs = std::max(0.0, juce::Time::getMillisecondCounterHiRes() - t0);
     const double budgetMs = (static_cast<double>(numSamples) * 1000.0) / std::max(8000.0, sampleRate_);
@@ -753,8 +841,24 @@ void OpenVanguardProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce:
 void OpenVanguardProcessor::processBlockBypassed(juce::AudioBuffer<float> &buffer, juce::MidiBuffer &midiMessages)
 {
     juce::ScopedNoDenormals noDenormals;
-    midiMessages.clear();
     buffer.clear();
+    midiMessages.clear();
+    if (!bypassReleased_) {
+        bypassReleased_ = true;
+        rtHeldLo_ = 0u;
+        rtHeldHi_ = 0u;
+        clearActiveNoteMapRt();
+        engine_.allSoundOff();
+        postFx_.reset();
+        limiter_.reset();
+        if (!showcaseFrozen_.load(std::memory_order_relaxed)) {
+            UiTelemetrySnapshot snap{};
+            snap.engine = engine_.telemetry();
+            snap.pitchBend14 = rtPitchBend14_;
+            snap.modWheel7 = rtModWheel7_;
+            telemetryBuf_.publish(snap);
+        }
+    }
 }
 
 juce::AudioProcessorEditor *OpenVanguardProcessor::createEditor()
@@ -865,72 +969,83 @@ void OpenVanguardProcessor::setStateInformation(const void *data, int sizeInByte
 {
     if (data == nullptr || sizeInBytes <= 0)
         return;
-
-    // Also support hosts dropping raw 'VGRD' .fxp / .fxb directly into setStateInformation!
-    if (sizeInBytes >= 56 && std::memcmp(data, "CcnK", 4) == 0) {
-        const auto parsed = vanguard::parseVanguardFxbOrFxp(static_cast<const uint8_t *>(data),
-                                                            static_cast<size_t>(sizeInBytes));
-        if (parsed.ok && !parsed.patches.empty()) {
-            loadedBasePatch_ = parsed.patches[0];
-            applyPatchToApvts(loadedBasePatch_, false);
-            patchDirty_.store(false, std::memory_order_release);
-            return;
-        }
-    }
-
-    auto root = getXmlFromBinary(data, sizeInBytes);
-    if (root == nullptr || !root->hasTagName("OpenVanguardState"))
+    if (lastSession_ != nullptr && lastSession_->shouldIgnoreIncomingState())
         return;
 
+    bool restored = false;
     {
-        std::lock_guard<std::mutex> lk(bankMutex_);
-        const auto bid = root->getStringAttribute("bankId");
-        if (bid.isNotEmpty() && findBank(bid) != nullptr)
-            currentBankId_ = bid;
-        currentPatchIdx_ = std::max(0, root->getIntAttribute("patchIdx", 0));
-    }
+        std::unique_ptr<suite::LastSessionState::ScopedSuppression> suppressGuard;
+        if (lastSession_ != nullptr)
+            suppressGuard = std::make_unique<suite::LastSessionState::ScopedSuppression>(lastSession_->suppressMarkingDirty());
 
-    const auto b64 = root->getStringAttribute("vgrdFxpB64");
-    if (b64.isNotEmpty()) {
-        juce::MemoryOutputStream mos;
-        if (juce::Base64::convertFromBase64(mos, b64)) {
-            const auto parsed = vanguard::parseVanguardFxbOrFxp(
-                static_cast<const uint8_t *>(mos.getData()), mos.getDataSize());
+        // Also support hosts dropping raw 'VGRD' .fxp / .fxb directly into setStateInformation!
+        if (sizeInBytes >= 56 && std::memcmp(data, "CcnK", 4) == 0) {
+            const auto parsed = vanguard::parseVanguardFxbOrFxp(static_cast<const uint8_t *>(data),
+                                                                static_cast<size_t>(sizeInBytes));
             if (parsed.ok && !parsed.patches.empty()) {
                 loadedBasePatch_ = parsed.patches[0];
-                rtRawVgrd_ = loadedBasePatch_.rawVgrd;
-                rtHasRawVgrd_ = loadedBasePatch_.hasRawVgrd;
+                applyPatchToApvts(loadedBasePatch_, false);
+                patchDirty_.store(false, std::memory_order_release);
+                restored = true;
+            }
+        } else if (auto root = getXmlFromBinary(data, sizeInBytes)) {
+            if (root->hasTagName("OpenVanguardState")) {
+                {
+                    std::lock_guard<std::mutex> lk(bankMutex_);
+                    const auto bid = root->getStringAttribute("bankId");
+                    if (bid.isNotEmpty() && findBank(bid) != nullptr)
+                        currentBankId_ = bid;
+                    currentPatchIdx_ = std::max(0, root->getIntAttribute("patchIdx", 0));
+                }
+
+                const auto b64 = root->getStringAttribute("vgrdFxpB64");
+                if (b64.isNotEmpty()) {
+                    juce::MemoryOutputStream mos;
+                    if (juce::Base64::convertFromBase64(mos, b64)) {
+                        const auto parsed = vanguard::parseVanguardFxbOrFxp(
+                            static_cast<const uint8_t *>(mos.getData()), mos.getDataSize());
+                        if (parsed.ok && !parsed.patches.empty()) {
+                            loadedBasePatch_ = parsed.patches[0];
+                            rtRawVgrd_ = loadedBasePatch_.rawVgrd;
+                            rtHasRawVgrd_ = loadedBasePatch_.hasRawVgrd;
+                        }
+                    }
+                }
+
+                const auto pname = root->getStringAttribute("patchName");
+                if (pname.isNotEmpty())
+                    loadedBasePatch_.name = pname.toStdString();
+
+                if (const auto *apvtsXml = root->getChildByName(apvts_.state.getType())) {
+                    suppressListener_.store(true, std::memory_order_release);
+                    const auto tree = juce::ValueTree::fromXml(*apvtsXml);
+                    apvts_.replaceState(tree);
+                    suite::resetMissingUnisonParams(apvts_, apvtsXml);
+                    for (auto *p : getParameters())
+                        if (auto *b = dynamic_cast<juce::AudioParameterBool *>(p))
+                            p->setValue(b->get() ? 1.0f : 0.0f);
+                    midiCc_.restoreState(tree);
+                    suppressListener_.store(false, std::memory_order_release);
+                }
+
+                if (const auto *abXml = root->getChildByName("OpenAMAbCompare"))
+                    abSlots_.fromXml(abXml);
+                if (const auto *extXml = root->getChildByName("OpenAMExtendedSettings")) {
+                    settings_.fromXml(extXml);
+                    applyExtendedSettings(settings_, false);
+                }
+
+                keyboardVisible_.store(root->getBoolAttribute("keyboardVisible", settings_.keyboardVisible),
+                                       std::memory_order_release);
+                patchDirty_.store(root->getBoolAttribute("patchDirty", false), std::memory_order_release);
+                limiter_.setMasterVolumeDb(masterVolumeDb());
+                restored = true;
             }
         }
     }
 
-    const auto pname = root->getStringAttribute("patchName");
-    if (pname.isNotEmpty())
-        loadedBasePatch_.name = pname.toStdString();
-
-    if (const auto *apvtsXml = root->getChildByName(apvts_.state.getType())) {
-        suppressListener_.store(true, std::memory_order_release);
-        const auto tree = juce::ValueTree::fromXml(*apvtsXml);
-        apvts_.replaceState(tree);
-        suite::resetMissingUnisonParams(apvts_, apvtsXml);
-        for (auto *p : getParameters())
-            if (auto *b = dynamic_cast<juce::AudioParameterBool *>(p))
-                p->setValue(b->get() ? 1.0f : 0.0f);
-        midiCc_.restoreState(tree);
-        suppressListener_.store(false, std::memory_order_release);
-    }
-
-    if (const auto *abXml = root->getChildByName("OpenAMAbCompare"))
-        abSlots_.fromXml(abXml);
-    if (const auto *extXml = root->getChildByName("OpenAMExtendedSettings")) {
-        settings_.fromXml(extXml);
-        applyExtendedSettings(settings_, false);
-    }
-
-    keyboardVisible_.store(root->getBoolAttribute("keyboardVisible", settings_.keyboardVisible),
-                           std::memory_order_release);
-    patchDirty_.store(root->getBoolAttribute("patchDirty", false), std::memory_order_release);
-    limiter_.setMasterVolumeDb(masterVolumeDb());
+    if (restored && lastSession_ != nullptr)
+        lastSession_->onExternalStateRestored();
 }
 
 void OpenVanguardProcessor::sendUiNoteOn(int midiNote, int velocity7) noexcept
@@ -1267,20 +1382,56 @@ bool OpenVanguardProcessor::exportCurrentPatchFxp(const juce::File &file) const
 
 bool OpenVanguardProcessor::exportCurrentBankFxb(const juce::File &file) const
 {
+    return exportBankByIdFxb(currentBankId(), file);
+}
+
+bool OpenVanguardProcessor::exportBankByIdFxb(const juce::String &bankId, const juce::File &file) const
+{
     std::vector<vanguard::VanguardPatch> patches;
+    bool isActiveBank = false;
     {
         std::lock_guard<std::mutex> lk(bankMutex_);
-        if (const auto *b = findBank(currentBankId_))
+        const auto *b = findBank(bankId.isEmpty() ? currentBankId_ : bankId);
+        if (b != nullptr) {
             patches = b->patches;
+            isActiveBank = (b->id == currentBankId_);
+        }
     }
     if (patches.empty())
         patches.push_back(snapshotCurrentPatchFromApvts());
-    else if (currentPatchIdx_ >= 0 && currentPatchIdx_ < static_cast<int>(patches.size()))
+    else if (isActiveBank && currentPatchIdx_ >= 0 && currentPatchIdx_ < static_cast<int>(patches.size()))
         patches[static_cast<size_t>(currentPatchIdx_)] = snapshotCurrentPatchFromApvts();
 
     const auto bytes = vanguard::writeVanguardFxb(patches);
     file.getParentDirectory().createDirectory();
     return file.replaceWithData(bytes.data(), bytes.size());
+}
+
+bool OpenVanguardProcessor::exportUserBanksZip(const juce::File &zipFile) const
+{
+    std::vector<std::pair<juce::String, juce::File>> diskFiles;
+    std::vector<std::pair<juce::String, juce::MemoryBlock>> memFiles;
+
+    if (patchManager_.databaseFile().existsAsFile())
+        diskFiles.emplace_back("patch-db.json", patchManager_.databaseFile());
+
+    {
+        std::lock_guard<std::mutex> lk(bankMutex_);
+        for (const auto &b : banks_) {
+            if (b.kind != suite::BankKind::User || b.patches.empty())
+                continue;
+            const auto bytes = vanguard::writeVanguardFxb(b.patches);
+            memFiles.emplace_back("UserBanks/" + juce::File::createLegalFileName(b.name) + ".fxb",
+                                  juce::MemoryBlock(bytes.data(), bytes.size()));
+        }
+        if (memFiles.empty()) {
+            const auto curPatch = snapshotCurrentPatchFromApvts();
+            const auto bytes = vanguard::writeVanguardFxp(curPatch);
+            memFiles.emplace_back("UserBanks/" + juce::File::createLegalFileName(juce::String(curPatch.name)) + ".fxp",
+                                  juce::MemoryBlock(bytes.data(), bytes.size()));
+        }
+    }
+    return suite::PatchBankManager::writeZipPack(zipFile, diskFiles, memFiles);
 }
 
 void OpenVanguardProcessor::selectBankPatch(const juce::String &bankId, int slotIndex)
@@ -1359,21 +1510,329 @@ void OpenVanguardProcessor::revertCurrentPatch()
     pushUndoSnapshot("revert");
 }
 
-void OpenVanguardProcessor::saveUserPatchAs(const juce::String &patchName, const juce::String & /*category*/)
+void OpenVanguardProcessor::saveUserPatchAs(const juce::String &patchName, const juce::String &category)
+{
+    savePatchToUserBank(patchName, category, true, {});
+}
+
+void OpenVanguardProcessor::savePatchToUserBank(const juce::String &patchName,
+                                                const juce::String &category,
+                                                bool saveAsNew,
+                                                const juce::String &preferredBankId)
 {
     auto p = snapshotCurrentPatchFromApvts();
-    p.name = patchName.trim().isEmpty() ? "User Trance Patch" : patchName.trim().substring(0, 27).toStdString();
+    const juce::String cleanTitle = patchName.trim().isEmpty() ? currentPatchName() : patchName.trim();
+    p.name = cleanTitle.substring(0, 27).toStdString();
     loadedBasePatch_ = p;
 
-    const auto dir = userBanksRoot();
-    dir.createDirectory();
-    const auto safeLeaf = juce::File::createLegalFileName(juce::String(p.name));
-    const auto fxpFile = dir.getChildFile(safeLeaf + ".fxp");
-    const auto bytes = vanguard::writeVanguardFxp(p);
-    fxpFile.replaceWithData(bytes.data(), bytes.size());
+    const auto root = userBanksRoot();
+    root.createDirectory();
+
+    juce::File targetFile;
+    std::vector<vanguard::VanguardPatch> patchesToSave;
+    int savedSlot = 0;
+
+    {
+        std::lock_guard<std::mutex> lk(bankMutex_);
+        StoredBank *target = nullptr;
+        if (preferredBankId.isNotEmpty()) {
+            if (auto *pref = findBankMut(preferredBankId)) {
+                if (pref->kind == suite::BankKind::User && !pref->readOnly)
+                    target = pref;
+            }
+        }
+        if (target == nullptr && !saveAsNew) {
+            if (auto *cur = findBankMut(currentBankId_)) {
+                if (cur->kind == suite::BankKind::User && !cur->readOnly)
+                    target = cur;
+            }
+        }
+        if (target == nullptr) {
+            for (auto &b : banks_) {
+                if (b.kind == suite::BankKind::User && !b.readOnly && b.folderPath.hasFileExtension(".fxb")) {
+                    target = &b;
+                    break;
+                }
+            }
+        }
+
+        if (target != nullptr && target->folderPath.hasFileExtension(".fxb")) {
+            targetFile = target->folderPath;
+            if (!saveAsNew && target->id == currentBankId_
+                && currentPatchIdx_ >= 0 && currentPatchIdx_ < static_cast<int>(target->patches.size())) {
+                target->patches[static_cast<size_t>(currentPatchIdx_)] = p;
+                savedSlot = currentPatchIdx_;
+            } else {
+                target->patches.push_back(p);
+                savedSlot = static_cast<int>(target->patches.size()) - 1;
+            }
+            patchesToSave = target->patches;
+        } else {
+            targetFile = root.getChildFile("User_Bank.fxb");
+            if (targetFile.existsAsFile())
+                patchesToSave = loadPatchesFromFile(targetFile);
+            patchesToSave.push_back(p);
+            savedSlot = static_cast<int>(patchesToSave.size()) - 1;
+        }
+    }
+
+    if (targetFile != juce::File()) {
+        const auto bytes = vanguard::writeVanguardFxb(patchesToSave);
+        targetFile.replaceWithData(bytes.data(), bytes.size());
+    }
+
+    juce::String savedBankId;
+    {
+        std::lock_guard<std::mutex> lk(bankMutex_);
+        scanDiskUserBanks();
+        for (const auto &b : banks_) {
+            if (b.folderPath == targetFile) {
+                savedBankId = b.id;
+                break;
+            }
+        }
+        if (savedBankId.isNotEmpty()) {
+            currentBankId_ = savedBankId;
+            currentPatchIdx_ = savedSlot;
+        }
+        rebuildPatchManager();
+    }
+
+    if (savedBankId.isNotEmpty() && category.isNotEmpty() && category != "All") {
+        const auto uri = savedBankId + "::" + juce::String(savedSlot);
+        auto meta = patchManager_.metadataFor(uri);
+        meta.customCategory = category;
+        patchManager_.setMetadata(uri, meta);
+    }
+
+    patchDirty_.store(false, std::memory_order_release);
+}
+
+void OpenVanguardProcessor::createUserBank(const juce::String &bankName)
+{
+    const auto clean = bankName.trim().isEmpty() ? juce::String("User Bank") : bankName.trim();
+    const auto root = userBanksRoot();
+    root.createDirectory();
+    auto dst = root.getChildFile(juce::File::createLegalFileName(clean) + ".fxb");
+    if (dst.existsAsFile())
+        dst = root.getNonexistentChildFile(juce::File::createLegalFileName(clean), ".fxb", true);
+
+    std::vector<vanguard::VanguardPatch> starter;
+    auto initP = vanguard::VanguardPatch::makeInit();
+    initP.name = "01 User Trance Saw";
+    starter.push_back(std::move(initP));
+    const auto bytes = vanguard::writeVanguardFxb(starter);
+    dst.replaceWithData(bytes.data(), bytes.size());
 
     rescanUserBanks();
-    patchDirty_.store(false, std::memory_order_release);
+    std::lock_guard<std::mutex> lk(bankMutex_);
+    for (const auto &b : banks_) {
+        if (b.folderPath == dst) {
+            currentBankId_ = b.id;
+            currentPatchIdx_ = 0;
+            break;
+        }
+    }
+}
+
+void OpenVanguardProcessor::renameUserBank(const juce::String &bankId, const juce::String &newName)
+{
+    const auto clean = newName.trim();
+    if (clean.isEmpty())
+        return;
+
+    juce::File oldFile;
+    std::vector<vanguard::VanguardPatch> patches;
+    bool wasCurrent = false;
+    {
+        std::lock_guard<std::mutex> lk(bankMutex_);
+        const auto *b = findBank(bankId);
+        if (b == nullptr || b->readOnly || b->kind != suite::BankKind::User)
+            return;
+        oldFile = b->folderPath;
+        patches = b->patches;
+        wasCurrent = (currentBankId_ == bankId);
+    }
+
+    const auto root = oldFile.existsAsFile() ? oldFile.getParentDirectory() : userBanksRoot();
+    root.createDirectory();
+    const auto newFile = root.getChildFile(juce::File::createLegalFileName(clean) + ".fxb");
+    const auto bytes = vanguard::writeVanguardFxb(patches);
+    if (newFile.replaceWithData(bytes.data(), bytes.size()) && oldFile.existsAsFile() && oldFile != newFile)
+        oldFile.deleteFile();
+
+    rescanUserBanks();
+    if (wasCurrent) {
+        std::lock_guard<std::mutex> lk(bankMutex_);
+        for (const auto &b : banks_) {
+            if (b.folderPath == newFile) {
+                currentBankId_ = b.id;
+                break;
+            }
+        }
+    }
+}
+
+void OpenVanguardProcessor::duplicateUserBank(const juce::String &bankId)
+{
+    std::vector<vanguard::VanguardPatch> patches;
+    juce::String baseName;
+    {
+        std::lock_guard<std::mutex> lk(bankMutex_);
+        const auto *b = findBank(bankId);
+        if (b == nullptr || b->patches.empty())
+            return;
+        patches = b->patches;
+        baseName = b->name + " Copy";
+    }
+
+    const auto root = userBanksRoot();
+    root.createDirectory();
+    auto dst = root.getChildFile(juce::File::createLegalFileName(baseName) + ".fxb");
+    if (dst.existsAsFile())
+        dst = root.getNonexistentChildFile(juce::File::createLegalFileName(baseName), ".fxb", true);
+
+    const auto bytes = vanguard::writeVanguardFxb(patches);
+    dst.replaceWithData(bytes.data(), bytes.size());
+    rescanUserBanks();
+}
+
+void OpenVanguardProcessor::deleteUserBank(const juce::String &bankId)
+{
+    juce::File oldFile;
+    bool wasCurrent = false;
+    {
+        std::lock_guard<std::mutex> lk(bankMutex_);
+        const auto *b = findBank(bankId);
+        if (b == nullptr || b->readOnly || b->kind != suite::BankKind::User)
+            return;
+        oldFile = b->folderPath;
+        wasCurrent = (currentBankId_ == bankId);
+    }
+
+    if (oldFile.existsAsFile())
+        oldFile.deleteFile();
+
+    rescanUserBanks();
+    if (wasCurrent)
+        selectBankPatch("vanguard_alan_m", 0);
+}
+
+void OpenVanguardProcessor::renameUserPatch(const juce::String &bankId, int slotIndex, const juce::String &newName)
+{
+    const auto clean = newName.trim().substring(0, 27);
+    if (clean.isEmpty())
+        return;
+
+    juce::File fxbFile;
+    juce::File singleFxp;
+    std::vector<vanguard::VanguardPatch> patches;
+    vanguard::VanguardPatch updatedSingle;
+    bool hasSingle = false;
+
+    {
+        std::lock_guard<std::mutex> lk(bankMutex_);
+        auto *b = findBankMut(bankId);
+        if (b == nullptr || b->readOnly || slotIndex < 0 || slotIndex >= static_cast<int>(b->patches.size()))
+            return;
+        b->patches[static_cast<size_t>(slotIndex)].name = clean.toStdString();
+        if (currentBankId_ == bankId && currentPatchIdx_ == slotIndex)
+            loadedBasePatch_.name = clean.toStdString();
+        if (b->folderPath.hasFileExtension(".fxb")) {
+            fxbFile = b->folderPath;
+            patches = b->patches;
+        } else if (slotIndex < static_cast<int>(b->patchFiles.size()) && b->patchFiles[static_cast<size_t>(slotIndex)].hasFileExtension(".fxp")) {
+            singleFxp = b->patchFiles[static_cast<size_t>(slotIndex)];
+            updatedSingle = b->patches[static_cast<size_t>(slotIndex)];
+            hasSingle = true;
+        }
+        rebuildPatchManager();
+    }
+
+    if (fxbFile != juce::File()) {
+        const auto bytes = vanguard::writeVanguardFxb(patches);
+        fxbFile.replaceWithData(bytes.data(), bytes.size());
+    } else if (hasSingle && singleFxp != juce::File()) {
+        const auto bytes = vanguard::writeVanguardFxp(updatedSingle);
+        singleFxp.replaceWithData(bytes.data(), bytes.size());
+    }
+}
+
+void OpenVanguardProcessor::duplicateUserPatch(const juce::String &bankId, int slotIndex)
+{
+    juce::File fxbFile;
+    std::vector<vanguard::VanguardPatch> patches;
+    {
+        std::lock_guard<std::mutex> lk(bankMutex_);
+        auto *b = findBankMut(bankId);
+        if (b == nullptr || b->readOnly || slotIndex < 0 || slotIndex >= static_cast<int>(b->patches.size()))
+            return;
+        auto copy = b->patches[static_cast<size_t>(slotIndex)];
+        copy.name = juce::String(copy.name + " Copy").substring(0, 27).toStdString();
+        b->patches.insert(b->patches.begin() + slotIndex + 1, std::move(copy));
+        if (b->folderPath.hasFileExtension(".fxb")) {
+            fxbFile = b->folderPath;
+            patches = b->patches;
+        }
+        rebuildPatchManager();
+    }
+    if (fxbFile != juce::File()) {
+        const auto bytes = vanguard::writeVanguardFxb(patches);
+        fxbFile.replaceWithData(bytes.data(), bytes.size());
+    }
+}
+
+void OpenVanguardProcessor::deleteUserPatch(const juce::String &bankId, int slotIndex)
+{
+    juce::File fxbFile;
+    juce::File singleFxp;
+    std::vector<vanguard::VanguardPatch> patches;
+    {
+        std::lock_guard<std::mutex> lk(bankMutex_);
+        auto *b = findBankMut(bankId);
+        if (b == nullptr || b->readOnly || slotIndex < 0 || slotIndex >= static_cast<int>(b->patches.size()))
+            return;
+        if (b->folderPath.hasFileExtension(".fxb")) {
+            if (b->patches.size() > 1u) {
+                b->patches.erase(b->patches.begin() + slotIndex);
+            } else {
+                auto initP = vanguard::VanguardPatch::makeInit();
+                initP.name = "Init Trance Saw";
+                b->patches[0] = std::move(initP);
+            }
+            fxbFile = b->folderPath;
+            patches = b->patches;
+            if (currentBankId_ == bankId)
+                currentPatchIdx_ = std::clamp(currentPatchIdx_, 0, static_cast<int>(b->patches.size()) - 1);
+        } else if (slotIndex < static_cast<int>(b->patchFiles.size())) {
+            singleFxp = b->patchFiles[static_cast<size_t>(slotIndex)];
+        }
+        rebuildPatchManager();
+    }
+    if (fxbFile != juce::File()) {
+        const auto bytes = vanguard::writeVanguardFxb(patches);
+        fxbFile.replaceWithData(bytes.data(), bytes.size());
+    } else if (singleFxp.existsAsFile()) {
+        singleFxp.deleteFile();
+        rescanUserBanks();
+    }
+}
+
+void OpenVanguardProcessor::copyPatchToClipboard()
+{
+    clipboardPatch_ = snapshotCurrentPatchFromApvts();
+    hasClipboardPatch_ = true;
+}
+
+void OpenVanguardProcessor::pastePatchFromClipboard()
+{
+    if (!hasClipboardPatch_)
+        return;
+    pushUndoSnapshot("paste_before");
+    loadedBasePatch_ = clipboardPatch_;
+    applyPatchToApvts(clipboardPatch_, true);
+    patchDirty_.store(true, std::memory_order_release);
+    pushUndoSnapshot("paste_after");
 }
 
 juce::File OpenVanguardProcessor::renderPreviewWavFile()

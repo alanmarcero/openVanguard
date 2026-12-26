@@ -272,6 +272,7 @@ void OpenVanguardEditor::applyUiPreferences(const suite::ExtendedSettings &s, bo
         toolbar_->setPostFxActive(s.rt.postFx.enabled);
     }
     hoverBar_.setTheme(th);
+    hoverBar_.setVisible(s.hoverBarEnabled);
     if (panel_ != nullptr) {
         panel_->setScrollWheelEnabled(s.scrollWheelEnabled);
         if (panel_->isKeyboardVisible() != s.keyboardVisible)
@@ -325,17 +326,47 @@ void OpenVanguardEditor::openPatchBrowser()
     cb.onAutoAudition = [this]() { proc_.sendUiNoteOn(60, 100); };
     cb.onStopAudition = [this]() { proc_.sendUiNoteOff(60); };
     cb.onSavePatch = [this](const juce::String &name, const juce::String &cat) {
-        proc_.saveUserPatchAs(name, cat);
+        const auto prefBank = (patchBrowser_ != nullptr) ? patchBrowser_->selectedUserBankId() : juce::String{};
+        proc_.savePatchToUserBank(name, cat, false, prefBank);
         if (patchBrowser_ != nullptr) patchBrowser_->reload();
         refreshFromProcessorNow();
     };
-    cb.onSavePatchAs = cb.onSavePatch;
+    cb.onSavePatchAs = [this](const juce::String &name, const juce::String &cat) {
+        const auto prefBank = (patchBrowser_ != nullptr) ? patchBrowser_->selectedUserBankId() : juce::String{};
+        proc_.savePatchToUserBank(name, cat, true, prefBank);
+        if (patchBrowser_ != nullptr) patchBrowser_->reload();
+        refreshFromProcessorNow();
+    };
     cb.onRevertPatch = [this]() { proc_.revertCurrentPatch(); refreshFromProcessorNow(); };
     cb.onInitPatch = [this]() { proc_.loadInitPatch(); refreshFromProcessorNow(); };
     cb.onMutatePatch = [this](float amt) { proc_.loadMutatedPatch(amt); refreshFromProcessorNow(); };
+    cb.onCopyPatch = [this]() { proc_.copyPatchToClipboard(); };
+    cb.onPastePatch = [this]() { proc_.pastePatchFromClipboard(); refreshFromProcessorNow(); };
     cb.onImportFiles = [this]() { browseImportBank(); };
-    cb.onExportSyx = [this]() { browseExportFxbOrFxp(true); };
-    cb.onExportZip = [this]() { browseExportFxbOrFxp(false); };
+    cb.onExportSyx = [this]() { promptExportFxbOrFxpMenu(); };
+    cb.onExportZip = [this]() { browseExportZipPack(); };
+    cb.onExportBank = [this](const juce::String &bankId) { browseExportFxbOrFxp(true, bankId); };
+    cb.onCreateUserBank = [this](const juce::String &bankName) { proc_.createUserBank(bankName); };
+    cb.onRenameUserBank = [this](const juce::String &bankId, const juce::String &newName) {
+        proc_.renameUserBank(bankId, newName);
+        refreshFromProcessorNow();
+    };
+    cb.onDuplicateUserBank = [this](const juce::String &bankId) { proc_.duplicateUserBank(bankId); };
+    cb.onDeleteUserBank = [this](const juce::String &bankId) {
+        proc_.deleteUserBank(bankId);
+        refreshFromProcessorNow();
+    };
+    cb.onRenameUserPatch = [this](const suite::PatchRecord &rec, const juce::String &newName) {
+        proc_.renameUserPatch(rec.bankId, rec.slotIndex, newName);
+        refreshFromProcessorNow();
+    };
+    cb.onDuplicateUserPatch = [this](const suite::PatchRecord &rec) {
+        proc_.duplicateUserPatch(rec.bankId, rec.slotIndex);
+    };
+    cb.onDeleteUserPatch = [this](const suite::PatchRecord &rec) {
+        proc_.deleteUserPatch(rec.bankId, rec.slotIndex);
+        refreshFromProcessorNow();
+    };
     cb.onRescan = [this]() { proc_.rescanUserBanks(); };
     cb.onAddExternalFolder = [this](const juce::File &folder) {
         proc_.patchManager().addExternalSource(folder);
@@ -359,6 +390,12 @@ void OpenVanguardEditor::openPatchBrowser()
     patchBrowser_ = std::make_unique<suite::PatchBrowserComponent>(proc_.patchManager(), std::move(cb));
     const auto &ext = proc_.extendedSettings();
     patchBrowser_->setTheme(suite::ToolbarTheme::forTheme(ext.theme, vanguardBrandAccent(ext.theme)));
+    patchBrowser_->setExportButtonLabels("Exp .fxb",
+                                         "Export current patch (.fxp) or full bank (.fxb)",
+                                         "Exp .zip",
+                                         "Export portable .zip soundbank pack of User Banks & metadata");
+    patchBrowser_->setImportBankCtaText("Import .FXB / .FXP / .ZIP...",
+                                        "Import one or more 'VGRD' .fxb/.fxp files or .zip/.rar soundbank archives");
     patchBrowser_->setCurrentPatchUri(proc_.currentBankId() + "::" + juce::String(proc_.currentPatchIndex()),
                                       proc_.isPatchDirty());
     addAndMakeVisible(*patchBrowser_);
@@ -388,8 +425,14 @@ void OpenVanguardEditor::openSettingsDialog()
     hwInfo.isHardwareEmulator = false;
 
     suite::ExtendedSettingsCapabilities caps;
-    caps.showAuthenticDac = false;
+    caps.showQuality = false;
     caps.showSafetyBuffer = false;
+    caps.showTurboMidi = false;
+    caps.showMulticore = false;
+    caps.showOpenGl = false;
+    caps.showMpe = false;
+    caps.showMacros = false;
+    caps.showAuthenticDac = false;
 
     suite::ExtendedSettingsDialog::Callbacks cb;
     cb.onSettingsChanged = [this](const suite::ExtendedSettings &s) {
@@ -458,41 +501,81 @@ void OpenVanguardEditor::browseImportBank()
         "Import 'VGRD' Soundbank (.fxb, .fxp, .zip, .rar)",
         juce::File::getSpecialLocation(juce::File::userDocumentsDirectory),
         "*.fxb;*.fxp;*.zip;*.rar");
-    activeChooser_->launchAsync(juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
-                                [safe = juce::Component::SafePointer<OpenVanguardEditor>(this)](const juce::FileChooser &fc) {
-                                    if (safe == nullptr)
-                                        return;
-                                    const auto f = fc.getResult();
-                                    if (f == juce::File())
-                                        return;
-                                    juce::String msg;
-                                    safe->proc_.importBankOrPatchFile(f, msg);
-                                    if (safe->patchBrowser_ != nullptr)
-                                        safe->patchBrowser_->reload();
-                                    safe->refreshFromProcessorNow();
-                                });
+    activeChooser_->launchAsync(
+        juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles
+            | juce::FileBrowserComponent::canSelectMultipleItems,
+        [safe = juce::Component::SafePointer<OpenVanguardEditor>(this)](const juce::FileChooser &fc) {
+            if (safe == nullptr)
+                return;
+            const auto results = fc.getResults();
+            if (results.isEmpty())
+                return;
+            for (const auto &f : results) {
+                if (f.existsAsFile()) {
+                    juce::String msg;
+                    safe->proc_.importBankOrPatchFile(f, msg);
+                }
+            }
+            if (safe->patchBrowser_ != nullptr)
+                safe->patchBrowser_->reload();
+            safe->refreshFromProcessorNow();
+        });
 }
 
-void OpenVanguardEditor::browseExportFxbOrFxp(bool exportWholeBank)
+void OpenVanguardEditor::promptExportFxbOrFxpMenu()
+{
+    juce::PopupMenu m;
+    m.addItem(1, "Export Active Full Bank (.fxb)");
+    m.addItem(2, "Export Active Single Patch (.fxp)");
+    m.showMenuAsync(juce::PopupMenu::Options{},
+        [safe = juce::Component::SafePointer<OpenVanguardEditor>(this)](int sel) {
+            if (safe == nullptr || sel <= 0)
+                return;
+            safe->browseExportFxbOrFxp(sel == 1);
+        });
+}
+
+void OpenVanguardEditor::browseExportFxbOrFxp(bool exportWholeBank, const juce::String &bankId)
 {
     const juce::String ext = exportWholeBank ? ".fxb" : ".fxp";
-    const juce::String defaultName = juce::File::createLegalFileName(proc_.currentPatchName()) + ext;
+    const juce::String baseTitle = exportWholeBank
+        ? (bankId.isNotEmpty() ? proc_.patchManager().bankNameForId(bankId) : proc_.patchManager().bankNameForId(proc_.currentBankId()))
+        : proc_.currentPatchName();
+    const juce::String defaultName = juce::File::createLegalFileName(baseTitle.isEmpty() ? "openVanguard_Bank" : baseTitle) + ext;
     activeChooser_ = std::make_unique<juce::FileChooser>(
-        exportWholeBank ? "Export 'VGRD' 128-Patch Bank (.fxb)" : "Export 'VGRD' Single Patch (.fxp)",
+        exportWholeBank ? "Export 'VGRD' Bank (.fxb)" : "Export 'VGRD' Single Patch (.fxp)",
         juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile(defaultName),
         "*" + ext);
-    activeChooser_->launchAsync(juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles,
-                                [safe = juce::Component::SafePointer<OpenVanguardEditor>(this), exportWholeBank](const juce::FileChooser &fc) {
-                                    if (safe == nullptr)
-                                        return;
-                                    auto f = fc.getResult();
-                                    if (f == juce::File())
-                                        return;
-                                    if (exportWholeBank)
-                                        safe->proc_.exportCurrentBankFxb(f.withFileExtension(".fxb"));
-                                    else
-                                        safe->proc_.exportCurrentPatchFxp(f.withFileExtension(".fxp"));
-                                });
+    activeChooser_->launchAsync(
+        juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles,
+        [safe = juce::Component::SafePointer<OpenVanguardEditor>(this), exportWholeBank, bankId](const juce::FileChooser &fc) {
+            if (safe == nullptr)
+                return;
+            auto f = fc.getResult();
+            if (f == juce::File())
+                return;
+            if (exportWholeBank)
+                safe->proc_.exportBankByIdFxb(bankId, f.withFileExtension(".fxb"));
+            else
+                safe->proc_.exportCurrentPatchFxp(f.withFileExtension(".fxp"));
+        });
+}
+
+void OpenVanguardEditor::browseExportZipPack()
+{
+    activeChooser_ = std::make_unique<juce::FileChooser>(
+        "Export openVanguard Soundbank Pack (.zip)",
+        juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("openVanguard_UserBanks.zip"),
+        "*.zip");
+    activeChooser_->launchAsync(
+        juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles,
+        [safe = juce::Component::SafePointer<OpenVanguardEditor>(this)](const juce::FileChooser &fc) {
+            if (safe == nullptr)
+                return;
+            const auto f = fc.getResult();
+            if (f != juce::File())
+                safe->proc_.exportUserBanksZip(f.withFileExtension(".zip"));
+        });
 }
 
 void OpenVanguardEditor::refreshFromProcessorNow()

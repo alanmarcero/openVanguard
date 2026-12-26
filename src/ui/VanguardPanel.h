@@ -75,8 +75,10 @@ private:
     std::unique_ptr<RackToggle> freePhaseBtn_;
     std::unique_ptr<RackKnob> fatnessKnob_;
     std::unique_ptr<RackKnob> vcsKnob_;
+    std::unique_ptr<RackKnob> maxPolyKnob_;
     std::unique_ptr<RackKnob> glideKnob_;
     std::unique_ptr<RackKnob> glideOfsKnob_;
+    std::unique_ptr<RackKnob> bendRangeKnob_;
     std::unique_ptr<RackCombo> voiceModeCombo_;
 
     std::unique_ptr<RackCombo> fltTypeCombo_;
@@ -117,9 +119,10 @@ private:
     std::unique_ptr<RackCombo> arpSyncCombo_;
     std::unique_ptr<RackKnob> arpOctKnob_;
     std::unique_ptr<RackKnob> arpGateKnob_;
-    std::unique_ptr<RackKnob> bendRangeKnob_;
 
     std::unique_ptr<RackKnob> ampDriveKnob_;
+    std::unique_ptr<RackKnob> ampVolKnob_;
+    std::unique_ptr<RackKnob> ampPanKnob_;
     std::unique_ptr<RackKnob> ampSpreadKnob_;
 
     std::unique_ptr<RackToggle> dlyOnBtn_;
@@ -127,10 +130,13 @@ private:
     std::unique_ptr<RackKnob> dlyLeftKnob_;
     std::unique_ptr<RackKnob> dlyRightKnob_;
     std::unique_ptr<RackKnob> dlyFbKnob_;
+    std::unique_ptr<RackKnob> dlyDampKnob_;
+    std::unique_ptr<RackKnob> dlyWidenKnob_;
     std::unique_ptr<RackKnob> dlyMixKnob_;
 
     std::unique_ptr<RackToggle> revOnBtn_;
     std::unique_ptr<RackToggle> revLushBtn_;
+    std::unique_ptr<RackKnob> revPreDelayKnob_;
     std::unique_ptr<RackKnob> revSizeKnob_;
     std::unique_ptr<RackKnob> revDampKnob_;
     std::unique_ptr<RackKnob> revWidthKnob_;
