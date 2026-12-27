@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.0.2 (2026-12-27)
+
+- **Bottom-Right Version Readout**: Display the plugin version (`v1.0.2`) right-aligned in the bottom `HoverInfoBar` clear of parameter hover text and the 18×18 bottom-right window resize grip.
+
 ## v1.0.1 (2026-12-27)
 
 - **Windows Release Packaging Fix**: Explicitly validate and package `Release\VST3\openVanguard.vst3`, `Release\CLAP\openVanguard.clap`, and `Release\Standalone\openVanguard.exe` in Windows CI, verify a non-empty `Contents\x86_64-win\*.vst3` binary before running `pluginval` and before zipping, and fail the workflow if `pluginval` exits non-zero.

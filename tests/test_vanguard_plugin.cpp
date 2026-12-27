@@ -6,6 +6,7 @@
 #include <juce_events/juce_events.h>
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <cmath>
+#include <cstring>
 #include <iostream>
 #include <memory>
 #include <thread>
@@ -240,6 +241,35 @@ int main()
             }
             editor->closeSettingsDialog();
             editor->setZoomScale(1.0f);
+
+            suite::HoverInfoBar verBar;
+            check(verBar.versionText() == juce::String("v") + JucePlugin_VersionString,
+                  "HoverInfoBar defaults versionText to v<JucePlugin_VersionString>");
+            verBar.setSize(400, suite::HoverInfoBar::kBarHeight);
+            verBar.setInfo({}, {}, -1, false, false, {});
+            juce::Image withVer(juce::Image::ARGB, 400, suite::HoverInfoBar::kBarHeight, true, juce::SoftwareImageType());
+            {
+                juce::Graphics g(withVer);
+                verBar.paint(g);
+            }
+            verBar.setVersionText({});
+            juce::Image withoutVer(juce::Image::ARGB, 400, suite::HoverInfoBar::kBarHeight, true, juce::SoftwareImageType());
+            {
+                juce::Graphics g(withoutVer);
+                verBar.paint(g);
+            }
+            const auto verA = withVer.getClippedImage({314, 1, 60, 18}).createCopy();
+            const auto verB = withoutVer.getClippedImage({314, 1, 60, 18}).createCopy();
+            const juce::Image::BitmapData daVer(verA, juce::Image::BitmapData::readOnly);
+            const juce::Image::BitmapData dbVer(verB, juce::Image::BitmapData::readOnly);
+            check(std::memcmp(daVer.data, dbVer.data, static_cast<size_t>(daVer.lineStride) * static_cast<size_t>(daVer.height)) != 0,
+                  "HoverInfoBar paints versionText in bottom-right zone");
+            const auto gripA = withVer.getClippedImage({382, 1, 18, 18}).createCopy();
+            const auto gripB = withoutVer.getClippedImage({382, 1, 18, 18}).createCopy();
+            const juce::Image::BitmapData daGrip(gripA, juce::Image::BitmapData::readOnly);
+            const juce::Image::BitmapData dbGrip(gripB, juce::Image::BitmapData::readOnly);
+            check(std::memcmp(daGrip.data, dbGrip.data, static_cast<size_t>(daGrip.lineStride) * static_cast<size_t>(daGrip.height)) == 0,
+                  "HoverInfoBar leaves 18x18 bottom-right resize grip zone clear");
         }
 
         // 7b. MidiCcMapping "Enter Value..." dB / Hz / Pan text parsing & bipolar Center/Zero preset
