@@ -412,6 +412,34 @@ void testTrancegateArpFxAndUnison()
                   std::string("Reverb mode ") + (lush ? "Lush Hall" : "Classic") + " produces stereo tail");
         }
     }
+
+    // 5. Default 24-voice and max 32-voice polyphony
+    {
+        vanguard::VanguardPatch initPatch = vanguard::VanguardPatch::makeInit();
+        check(initPatch.maxPolyphony == 24, "Default init patch maxPolyphony == 24");
+        check(vanguard::VanguardEngine::kMaxVoices == 32, "Engine kMaxVoices == 32");
+
+        vanguard::VanguardEngine eng;
+        eng.prepare(48000.0, 256);
+        initPatch.delay.on = false;
+        initPatch.reverb.on = false;
+        eng.setPatch(initPatch);
+
+        for (int n = 48; n < 72; ++n)
+            eng.noteOn(n, 0.85f);
+        std::vector<float> l(128), r(128);
+        eng.renderBlock(l.data(), r.data(), 128);
+        check(allFinite(l) && allFinite(r) && eng.activeVoiceCount() == 24,
+              "Default init patch sustains 24 simultaneous voices");
+
+        initPatch.maxPolyphony = vanguard::VanguardEngine::kMaxVoices;
+        eng.setPatch(initPatch);
+        for (int n = 72; n < 80; ++n)
+            eng.noteOn(n, 0.85f);
+        eng.renderBlock(l.data(), r.data(), 128);
+        check(allFinite(l) && allFinite(r) && eng.activeVoiceCount() == 32,
+              "Max polyphony sustains 32 simultaneous voices");
+    }
 }
 
 } // namespace

@@ -121,6 +121,10 @@ void testBundledAlanMBankA(const std::filesystem::path &fxbPath)
     for (size_t i = 0; i < parsed.patches.size(); ++i) {
         const auto &orig = parsed.patches[i];
         check(!orig.name.empty(), "Alan M Bank A slot #" + std::to_string(i + 1) + " has non-empty patch name");
+        if (orig.voiceMode == 0) {
+            check(orig.maxPolyphony >= 24,
+                  "Alan M Bank A polyphonic slot #" + std::to_string(i + 1) + " (" + orig.name + ") has maxPolyphony >= 24");
+        }
         if (roundTripped.ok && i < roundTripped.patches.size()) {
             const auto &rt = roundTripped.patches[i];
             check(orig.gate.maskL16 == rt.gate.maskL16 && orig.gate.maskR16 == rt.gate.maskR16,

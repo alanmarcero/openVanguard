@@ -51,6 +51,13 @@ int main()
             auto *uModel = proc->apvts().getRawParameterValue(suite::kParamUnisonModel);
             check(uModel != nullptr && juce::roundToInt(uModel->load()) == 1,
                   "Analog Unison default model == 1 (Analog 60%)");
+            auto *maxPoly = proc->apvts().getRawParameterValue(vanguard_plugin::pid::kMaxPoly);
+            check(maxPoly != nullptr && juce::roundToInt(maxPoly->load()) >= 24,
+                  "Startup polyphonic patch max_poly >= 24");
+            check(suite::LastSessionState::isPluginHelperProcessName("python")
+                      && suite::LastSessionState::isPluginHelperProcessName("python3")
+                      && suite::LastSessionState::isPluginHelperProcessName("pythonw"),
+                  "LastSessionState excludes python helper processes");
         }
 
         // 2. SUITE-007: Zero-sample processBlock processes MIDI NoteOn and CC 120!

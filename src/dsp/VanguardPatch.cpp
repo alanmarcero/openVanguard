@@ -226,7 +226,7 @@ void populateDefaultRawVgrd(std::array<float, kNumVgrdParams> &r) noexcept
     r[86] = 1.0f;
     r[87] = 1.0f;
     r[88] = 1.0f;
-    r[91] = 15.0f / 49.0f;
+    r[91] = 23.0f / 49.0f;
     r[93] = 50.0f / 51.0f;
     r[94] = 1.0f;
 }
@@ -311,7 +311,7 @@ VanguardPatch VanguardPatch::makeInit()
     p.voiceMode = 0;     // Poly
     p.glideTime = 0.0f;
     p.glideOffset = 0;
-    p.maxPolyphony = 16;
+    p.maxPolyphony = 24;
     p.bendRange = 2;
 
     p.filter.type = 20;  // Ladder LP 24 dB

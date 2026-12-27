@@ -38,6 +38,7 @@ float unisonCenterShare(float count, float body) noexcept
 } // namespace
 
 VanguardEngine::VanguardEngine()
+    : voices_(static_cast<size_t>(kMaxVoices))
 {
     patch_ = VanguardPatch::makeInit();
     resetTuning12Tet(440.0f);

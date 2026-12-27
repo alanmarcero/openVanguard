@@ -173,7 +173,7 @@ struct VanguardPatch
     int voiceMode = 0;       // 0 = Poly, 1 = Mono, 2 = Legato
     float glideTime = 0.0f;  // 0..1
     int glideOffset = 0;     // 0..12 semitone glide offset
-    int maxPolyphony = 16;   // 1..32
+    int maxPolyphony = 24;   // 1..32
     int bendRange = 2;       // 2..24 semitones
 
     FilterParams filter{};

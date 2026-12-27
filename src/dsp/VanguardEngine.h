@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <vector>
 
 namespace vanguard
 {
@@ -240,7 +241,7 @@ private:
     float baseVintageDrift_ = 0.0f;
     std::array<float, 128> tuningNotes_{};
 
-    std::array<Voice, kMaxVoices> voices_{};
+    std::vector<Voice> voices_;
     uint64_t voiceAgeSeq_ = 0u;
 
     std::array<MonoKey, 32> monoStack_{};

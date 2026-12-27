@@ -251,7 +251,10 @@ public:
             || exeLower == "qhost"
             || exeLower.endsWith("shot")
             || exeLower.contains("pluginval")
-            || exeLower.contains("vst3plugintesthost");
+            || exeLower.contains("vst3plugintesthost")
+            || exeLower == "python"
+            || exeLower == "python3"
+            || exeLower == "pythonw";
     }
 
 private:

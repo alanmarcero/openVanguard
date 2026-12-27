@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.0.1 (2026-12-27)
+
+- **Windows Release Packaging Fix**: Explicitly validate and package `Release\VST3\openVanguard.vst3`, `Release\CLAP\openVanguard.clap`, and `Release\Standalone\openVanguard.exe` in Windows CI, verify a non-empty `Contents\x86_64-win\*.vst3` binary before running `pluginval` and before zipping, and fail the workflow if `pluginval` exits non-zero.
+- **Windows Stack-Overflow Fix**: Allocate `VanguardEngine::voices_` once on the heap in the constructor instead of inline (>1 MB) so `renderPreviewWavFile()` and local stack-allocated engines never overflow Windows' 1 MB thread stack.
+- **24-Voice Default Polyphony**: Raised default `maxPolyphony` from `16` to `24` (retaining `32` max voices) across `VanguardPatch`, `Init`, and polyphonic patches in `Alan_M_Vanguard_Bank_A.fxb` while preserving mono/legato presets unchanged.
+- **Session Persistence Helper Guard**: Excluded `python`, `python3`, and `pythonw` helper hosts from `LastSessionState` disk persistence.
+
 ## v1.0.0 (2026-12-25)
 
 - Initial release of **`openVanguard`** (VST3, AU, LV2, CLAP, and Low-Latency Standalone).
