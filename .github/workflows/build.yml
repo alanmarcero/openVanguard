@@ -1,4 +1,4 @@
-name: Build & Verify openVanguard
+name: Build & Verify openValkyrie
 
 on:
   push:
@@ -35,7 +35,7 @@ jobs:
       - name: Configure
         run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DOPENVANGUARD_BUILD_PLUGIN=ON -DOPENVANGUARD_BUILD_TESTS=OFF -DOPENVANGUARD_BUILD_SHOT=OFF
       - name: Build VST3, CLAP, Standalone
-        run: cmake --build build --config Release --target openVanguard_VST3 openVanguard_CLAP openVanguard_Standalone -j 4
+        run: cmake --build build --config Release --target openValkyrie_VST3 openValkyrie_CLAP openValkyrie_Standalone -j 4
       - name: Download pluginval
         shell: pwsh
         run: |
@@ -44,7 +44,7 @@ jobs:
       - name: Run pluginval (strictness 8)
         shell: pwsh
         run: |
-          $vst3 = "build\openVanguard_artefacts\Release\VST3\openVanguard.vst3"
+          $vst3 = "build\openValkyrie_artefacts\Release\VST3\openValkyrie.vst3"
           if (-not (Test-Path -Path $vst3 -PathType Container)) {
             Write-Error "Missing Release VST3 bundle directory: $vst3"
             exit 1
@@ -60,11 +60,11 @@ jobs:
         shell: pwsh
         run: |
           $v = "${{ steps.ver.outputs.version }}"
-          $stage = "openVanguard-v$v-Windows-x64"
+          $stage = "openValkyrie-v$v-Windows-x64"
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
-          $vst3 = "build\openVanguard_artefacts\Release\VST3\openVanguard.vst3"
-          $exe = "build\openVanguard_artefacts\Release\Standalone\openVanguard.exe"
-          $clap = "build\openVanguard_artefacts\Release\CLAP\openVanguard.clap"
+          $vst3 = "build\openValkyrie_artefacts\Release\VST3\openValkyrie.vst3"
+          $exe = "build\openValkyrie_artefacts\Release\Standalone\openValkyrie.exe"
+          $clap = "build\openValkyrie_artefacts\Release\CLAP\openValkyrie.clap"
           if (-not (Test-Path -Path $vst3 -PathType Container)) {
             Write-Error "Missing Release VST3 bundle directory: $vst3"
             exit 1
@@ -81,14 +81,14 @@ jobs:
           Copy-Item -Recurse $vst3 "$stage/"
           Copy-Item $exe "$stage/"
           if (Test-Path $clap) { Copy-Item -Recurse $clap "$stage/" }
-          Copy-Item README.md, CHANGES.md, LICENSE "$stage/"
+          Copy-Item README.md, CHANGES.md, LICENSE, THIRD_PARTY.md "$stage/"
           Copy-Item presets/README.md "$stage/PRESETS-README.md"
           Copy-Item fonts/OFL-*.txt "$stage/"
           Compress-Archive -Path $stage -DestinationPath "$stage.zip" -Force
       - uses: actions/upload-artifact@v4
         with:
-          name: openVanguard-Windows
-          path: openVanguard-v*-Windows-x64.zip
+          name: openValkyrie-Windows
+          path: openValkyrie-v*-Windows-x64.zip
 
   macos:
     name: macOS Universal (arm64 + x86_64 VST3 / AU / CLAP / Standalone + PKG)
@@ -101,52 +101,52 @@ jobs:
       - name: Configure Universal
         run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DOPENVANGUARD_BUILD_PLUGIN=ON -DOPENVANGUARD_BUILD_TESTS=OFF -DOPENVANGUARD_BUILD_SHOT=OFF
       - name: Build VST3, AU, CLAP, Standalone
-        run: cmake --build build --target openVanguard_VST3 openVanguard_AU openVanguard_CLAP openVanguard_Standalone -j 4
+        run: cmake --build build --target openValkyrie_VST3 openValkyrie_AU openValkyrie_CLAP openValkyrie_Standalone -j 4
       - name: Verify Universal lipo & codesign
         run: |
-          ARTEFACTS="build/openVanguard_artefacts/Release"
+          ARTEFACTS="build/openValkyrie_artefacts/Release"
           for bin in \
-            "$ARTEFACTS/VST3/openVanguard.vst3/Contents/MacOS/openVanguard" \
-            "$ARTEFACTS/AU/openVanguard.component/Contents/MacOS/openVanguard" \
-            "$ARTEFACTS/CLAP/openVanguard.clap/Contents/MacOS/openVanguard" \
-            "$ARTEFACTS/Standalone/openVanguard.app/Contents/MacOS/openVanguard"; do
+            "$ARTEFACTS/VST3/openValkyrie.vst3/Contents/MacOS/openValkyrie" \
+            "$ARTEFACTS/AU/openValkyrie.component/Contents/MacOS/openValkyrie" \
+            "$ARTEFACTS/CLAP/openValkyrie.clap/Contents/MacOS/openValkyrie" \
+            "$ARTEFACTS/Standalone/openValkyrie.app/Contents/MacOS/openValkyrie"; do
             lipo -info "$bin"
             lipo -info "$bin" | grep -q "arm64"
             lipo -info "$bin" | grep -q "x86_64"
           done
-          codesign --verify --deep --strict "$ARTEFACTS/VST3/openVanguard.vst3"
-          codesign --verify --deep --strict "$ARTEFACTS/AU/openVanguard.component"
-          codesign --verify --deep --strict "$ARTEFACTS/CLAP/openVanguard.clap"
-          codesign --verify --deep --strict "$ARTEFACTS/Standalone/openVanguard.app"
+          codesign --verify --deep --strict "$ARTEFACTS/VST3/openValkyrie.vst3"
+          codesign --verify --deep --strict "$ARTEFACTS/AU/openValkyrie.component"
+          codesign --verify --deep --strict "$ARTEFACTS/CLAP/openValkyrie.clap"
+          codesign --verify --deep --strict "$ARTEFACTS/Standalone/openValkyrie.app"
       - name: Validate AU with auval
         run: |
           mkdir -p ~/Library/Audio/Plug-Ins/Components
-          cp -R "build/openVanguard_artefacts/Release/AU/openVanguard.component" ~/Library/Audio/Plug-Ins/Components/
+          cp -R "build/openValkyrie_artefacts/Release/AU/openValkyrie.component" ~/Library/Audio/Plug-Ins/Components/
           killall -9 AudioComponentRegistrar || true
           auval -v aumu Ovgd Amrc
-          rm -rf ~/Library/Audio/Plug-Ins/Components/openVanguard.component
+          rm -rf ~/Library/Audio/Plug-Ins/Components/openValkyrie.component
           killall -9 AudioComponentRegistrar || true
       - name: Package macOS Zip and PKG
         run: |
           V="${{ steps.ver.outputs.version }}"
-          ARTEFACTS="build/openVanguard_artefacts/Release"
-          STAGE="openVanguard-v${V}-macOS-Universal"
+          ARTEFACTS="build/openValkyrie_artefacts/Release"
+          STAGE="openValkyrie-v${V}-macOS-Universal"
           mkdir -p "$STAGE"
-          cp -R "$ARTEFACTS/VST3/openVanguard.vst3" "$STAGE/"
-          cp -R "$ARTEFACTS/AU/openVanguard.component" "$STAGE/"
-          cp -R "$ARTEFACTS/CLAP/openVanguard.clap" "$STAGE/"
-          cp -R "$ARTEFACTS/Standalone/openVanguard.app" "$STAGE/"
-          cp README.md CHANGES.md LICENSE "$STAGE/"
+          cp -R "$ARTEFACTS/VST3/openValkyrie.vst3" "$STAGE/"
+          cp -R "$ARTEFACTS/AU/openValkyrie.component" "$STAGE/"
+          cp -R "$ARTEFACTS/CLAP/openValkyrie.clap" "$STAGE/"
+          cp -R "$ARTEFACTS/Standalone/openValkyrie.app" "$STAGE/"
+          cp README.md CHANGES.md LICENSE THIRD_PARTY.md "$STAGE/"
           cp presets/README.md "$STAGE/PRESETS-README.md"
           cp fonts/OFL-*.txt "$STAGE/"
           ditto -c -k --sequesterRsrc --keepParent "$STAGE" "${STAGE}.zip"
-          bash packaging/macos/build_pkg.sh "$ARTEFACTS" "openVanguard-v${V}-macOS-Universal.pkg" "$V"
+          bash packaging/macos/build_pkg.sh "$ARTEFACTS" "openValkyrie-v${V}-macOS-Universal.pkg" "$V"
       - uses: actions/upload-artifact@v4
         with:
-          name: openVanguard-macOS
+          name: openValkyrie-macOS
           path: |
-            openVanguard-v*-macOS-Universal.zip
-            openVanguard-v*-macOS-Universal.pkg
+            openValkyrie-v*-macOS-Universal.zip
+            openValkyrie-v*-macOS-Universal.pkg
 
   linux:
     name: Linux (VST3 + LV2 + CLAP + Standalone)
@@ -165,31 +165,31 @@ jobs:
       - name: Configure
         run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DOPENVANGUARD_BUILD_PLUGIN=ON -DOPENVANGUARD_BUILD_TESTS=OFF -DOPENVANGUARD_BUILD_SHOT=OFF
       - name: Build VST3, LV2, CLAP, Standalone
-        run: cmake --build build --target openVanguard_VST3 openVanguard_LV2 openVanguard_CLAP openVanguard_Standalone -j 4
+        run: cmake --build build --target openValkyrie_VST3 openValkyrie_LV2 openValkyrie_CLAP openValkyrie_Standalone -j 4
       - name: Download & Run pluginval (strictness 8)
         run: |
           curl -sSL -o pluginval.zip "https://github.com/Tracktion/pluginval/releases/download/v1.0.3/pluginval_Linux.zip"
           unzip -o pluginval.zip -d pluginval
           chmod +x pluginval/pluginval
-          xvfb-run -a ./pluginval/pluginval --strictness-level 8 --validate-in-process --validate "build/openVanguard_artefacts/Release/VST3/openVanguard.vst3"
+          xvfb-run -a ./pluginval/pluginval --strictness-level 8 --validate-in-process --validate "build/openValkyrie_artefacts/Release/VST3/openValkyrie.vst3"
       - name: Package Linux Zip
         run: |
           V="${{ steps.ver.outputs.version }}"
-          ARTEFACTS="build/openVanguard_artefacts/Release"
-          STAGE="openVanguard-v${V}-Linux-x64"
+          ARTEFACTS="build/openValkyrie_artefacts/Release"
+          STAGE="openValkyrie-v${V}-Linux-x64"
           mkdir -p "$STAGE"
-          cp -R "$ARTEFACTS/VST3/openVanguard.vst3" "$STAGE/"
-          cp -R "$ARTEFACTS/LV2/openVanguard.lv2" "$STAGE/"
-          cp -R "$ARTEFACTS/CLAP/openVanguard.clap" "$STAGE/"
-          cp "$ARTEFACTS/Standalone/openVanguard" "$STAGE/"
-          cp README.md CHANGES.md LICENSE "$STAGE/"
+          cp -R "$ARTEFACTS/VST3/openValkyrie.vst3" "$STAGE/"
+          cp -R "$ARTEFACTS/LV2/openValkyrie.lv2" "$STAGE/"
+          cp -R "$ARTEFACTS/CLAP/openValkyrie.clap" "$STAGE/"
+          cp "$ARTEFACTS/Standalone/openValkyrie" "$STAGE/"
+          cp README.md CHANGES.md LICENSE THIRD_PARTY.md "$STAGE/"
           cp presets/README.md "$STAGE/PRESETS-README.md"
           cp fonts/OFL-*.txt "$STAGE/"
           (cd "$STAGE" && zip -r -y "../${STAGE}.zip" .)
       - uses: actions/upload-artifact@v4
         with:
-          name: openVanguard-Linux
-          path: openVanguard-v*-Linux-x64.zip
+          name: openValkyrie-Linux
+          path: openValkyrie-v*-Linux-x64.zip
 
   release:
     name: Publish GitHub Release Assets

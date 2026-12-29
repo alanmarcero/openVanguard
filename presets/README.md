@@ -1,4 +1,4 @@
-# openVanguard Presets
+# openValkyrie Presets
 
 ## Bundled Startup Soundbank
 
@@ -14,4 +14,4 @@
 
 ## Importing User `.fxb` / `.fxp` / `.zip` Soundbanks
 
-Drop any compatible `'VGRD'` `.fxb`, `.fxp`, or `.zip` archive directly onto the `openVanguard` window, or open the **Patch Browser** from the top toolbar to import banks, connect external soundbank folders, tag favorites, and build stage playlists.
+Drop any compatible `'VGRD'` `.fxb`, `.fxp`, or `.zip` archive directly onto the `openValkyrie` window, or open the **Patch Browser** from the top toolbar to import banks, connect external soundbank folders, tag favorites, and build stage playlists.

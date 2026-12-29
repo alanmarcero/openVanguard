@@ -527,7 +527,7 @@ void VanguardPanel::buildChassisCache()
         g.setColour(pal::kInk);
         g.drawText("open", 63, 17, 56, 24, juce::Justification::centredLeft, false);
         g.setColour(pal::kCyan);
-        g.drawText("Vanguard", static_cast<int>(std::lround(63.0f + openW + 0.5f)), 17, 136, 24,
+        g.drawText("Valkyrie", static_cast<int>(std::lround(63.0f + openW + 0.5f)), 17, 136, 24,
                    juce::Justification::centredLeft, false);
 
         g.setFont(VanguardFonts::make(VanguardFonts::headerCond(), 8.8f, 0.08f));

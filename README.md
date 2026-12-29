@@ -1,10 +1,10 @@
-# openVanguard
+# openValkyrie
 
-**`openVanguard`** is a clean-room 32-voice, 3-oscillator modern trance & electronic music synthesizer (**VST3 / AU / LV2 / CLAP / Standalone**) featuring an integrated **16/32-Step Stereo Audio Trancegate**, **27-mode Zero-Delay-Feedback (ZDF) resonant filter**, **5-mode tempo-synced Arpeggiator**, **Built-in Analog Unison**, **4-mode Stereo Tempo Delay**, **Lush Modulated Hall Reverb**, and native **`'VGRD'` `.fxb` / `.fxp` soundbank import and export**.
+**`openValkyrie`** is a clean-room 32-voice, 3-oscillator modern trance & electronic music synthesizer (**VST3 / AU / LV2 / CLAP / Standalone**) featuring an integrated **16/32-Step Stereo Audio Trancegate**, **27-mode Zero-Delay-Feedback (ZDF) resonant filter**, **5-mode tempo-synced Arpeggiator**, **Built-in Analog Unison**, **4-mode Stereo Tempo Delay**, **Lush Modulated Hall Reverb**, and native **`'VGRD'` `.fxb` / `.fxp` soundbank import and export**.
 
-![openVanguard Main Rack Interface](docs/screenshots/preview.png)
+![openValkyrie Main Rack Interface](docs/screenshots/preview.png)
 
-![openVanguard Stereo Trancegate, Arpeggiator & Performance Deck](docs/screenshots/trancegate_arp.png)
+![openValkyrie Stereo Trancegate, Arpeggiator & Performance Deck](docs/screenshots/trancegate_arp.png)
 
 ---
 
@@ -27,7 +27,7 @@
 - **Built-in FX Chain + Studio Post-FX & Safety Limiter**:
   - Warm asymmetric `Amp Drive` + `Stereo Spread` -> **4-Mode Tempo Stereo Delay** (`Mono`, `Stereo`, `Ping-Pong`, `Widen` with HP/LP feedback damping) -> **Stereo Trance Reverb** (`Classic` vs. `Lush Modulated Hall`) -> optional Studio `Post-FX Rack` -> `Safety Limiter` (`Off`, `Soft Clip`, `Brickwall`, `Lookahead`).
 - **Native `'VGRD'` `.fxb` / `.fxp` Soundbank Support**:
-  - Bundled with the 128-patch **Alan M Vanguard Bank A** startup soundbank (`GAT`, `LD`, `ARP`, `BAS`, `PLK`, `PAD`, `SYN`, `FX`) and supports drag-and-drop or Patch Browser loading/saving of `'VGRD'` `.fxb`, `.fxp`, and `.zip` banks with lossless 16-bit Left/Right Trancegate bitmask preservation.
+  - Bundled with the 128-patch **Alan M Bank A** startup soundbank (`GAT`, `LD`, `ARP`, `BAS`, `PLK`, `PAD`, `SYN`, `FX`) and supports drag-and-drop or Patch Browser loading/saving of `'VGRD'` `.fxb`, `.fxp`, and `.zip` banks with lossless 16-bit Left/Right Trancegate bitmask preservation.
 
 ---
 
@@ -45,4 +45,4 @@ ctest --test-dir build --output-on-failure
 
 ## License
 
-Released under the **Mozilla Public License 2.0 (MPL-2.0)**. See [LICENSE](LICENSE) and bundled font licenses in `fonts/OFL-*.txt`.
+Released under the **GNU Affero General Public License v3.0 (AGPL-3.0)**. See [LICENSE](LICENSE), [THIRD_PARTY.md](THIRD_PARTY.md), and bundled font licenses in `fonts/OFL-*.txt`.

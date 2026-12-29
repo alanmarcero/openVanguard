@@ -21,15 +21,15 @@ build_component() {
         "$WORK/${name}.pkg"
 }
 
-build_component "vst3"       "$ARTEFACTS_DIR/VST3/openVanguard.vst3"       "/Library/Audio/Plug-Ins/VST3"       "com.alanmarcero.openvanguard.vst3"
-build_component "au"         "$ARTEFACTS_DIR/AU/openVanguard.component"    "/Library/Audio/Plug-Ins/Components" "com.alanmarcero.openvanguard.au"
-build_component "clap"       "$ARTEFACTS_DIR/CLAP/openVanguard.clap"       "/Library/Audio/Plug-Ins/CLAP"       "com.alanmarcero.openvanguard.clap"
-build_component "standalone" "$ARTEFACTS_DIR/Standalone/openVanguard.app"  "/Applications"                      "com.alanmarcero.openvanguard.standalone"
+build_component "vst3"       "$ARTEFACTS_DIR/VST3/openValkyrie.vst3"       "/Library/Audio/Plug-Ins/VST3"       "com.alanmarcero.openvalkyrie.vst3"
+build_component "au"         "$ARTEFACTS_DIR/AU/openValkyrie.component"    "/Library/Audio/Plug-Ins/Components" "com.alanmarcero.openvalkyrie.au"
+build_component "clap"       "$ARTEFACTS_DIR/CLAP/openValkyrie.clap"       "/Library/Audio/Plug-Ins/CLAP"       "com.alanmarcero.openvalkyrie.clap"
+build_component "standalone" "$ARTEFACTS_DIR/Standalone/openValkyrie.app"  "/Applications"                      "com.alanmarcero.openvalkyrie.standalone"
 
 cat > "$WORK/distribution.xml" <<EOF
 <?xml version="1.0" encoding="utf-8"?>
 <installer-gui-script minSpecVersion="2">
-    <title>openVanguard v${VERSION}</title>
+    <title>openValkyrie v${VERSION}</title>
     <organization>com.alanmarcero</organization>
     <options customize="allow" require-scripts="false"/>
     <choices-outline>
@@ -39,21 +39,21 @@ cat > "$WORK/distribution.xml" <<EOF
         <line choice="standalone"/>
     </choices-outline>
     <choice id="vst3" title="VST3 Plugin">
-        <pkg-ref id="com.alanmarcero.openvanguard.vst3"/>
+        <pkg-ref id="com.alanmarcero.openvalkyrie.vst3"/>
     </choice>
     <choice id="au" title="Audio Unit (AU) Plugin">
-        <pkg-ref id="com.alanmarcero.openvanguard.au"/>
+        <pkg-ref id="com.alanmarcero.openvalkyrie.au"/>
     </choice>
     <choice id="clap" title="CLAP Plugin">
-        <pkg-ref id="com.alanmarcero.openvanguard.clap"/>
+        <pkg-ref id="com.alanmarcero.openvalkyrie.clap"/>
     </choice>
     <choice id="standalone" title="Standalone App">
-        <pkg-ref id="com.alanmarcero.openvanguard.standalone"/>
+        <pkg-ref id="com.alanmarcero.openvalkyrie.standalone"/>
     </choice>
-    <pkg-ref id="com.alanmarcero.openvanguard.vst3" version="${VERSION}">vst3.pkg</pkg-ref>
-    <pkg-ref id="com.alanmarcero.openvanguard.au" version="${VERSION}">au.pkg</pkg-ref>
-    <pkg-ref id="com.alanmarcero.openvanguard.clap" version="${VERSION}">clap.pkg</pkg-ref>
-    <pkg-ref id="com.alanmarcero.openvanguard.standalone" version="${VERSION}">standalone.pkg</pkg-ref>
+    <pkg-ref id="com.alanmarcero.openvalkyrie.vst3" version="${VERSION}">vst3.pkg</pkg-ref>
+    <pkg-ref id="com.alanmarcero.openvalkyrie.au" version="${VERSION}">au.pkg</pkg-ref>
+    <pkg-ref id="com.alanmarcero.openvalkyrie.clap" version="${VERSION}">clap.pkg</pkg-ref>
+    <pkg-ref id="com.alanmarcero.openvalkyrie.standalone" version="${VERSION}">standalone.pkg</pkg-ref>
 </installer-gui-script>
 EOF
 

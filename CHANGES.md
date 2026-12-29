@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.1.0 (2026-12-28)
+
+- **Plugin & Repository Rename**: Renamed plugin, product targets, bundle identifiers, and faceplate branding to **`openValkyrie`** (`https://github.com/alanmarcero/openValkyrie`), retaining backwards-compatible state loading and `'VGRD'` `.fxb` / `.fxp` soundbank interoperability.
+- **Licensing & Third-Party Notices**: Updated distribution license to **GNU Affero General Public License v3.0 (AGPL-3.0)** and added [THIRD_PARTY.md](THIRD_PARTY.md) covering JUCE 8.0.9, Steinberg VST3 SDK, CLAP (`clap-juce-extensions`), shared suite headers, and SIL OFL 1.1 bundled fonts.
+
 ## v1.0.2 (2026-12-27)
 
 - **Bottom-Right Version Readout**: Display the plugin version (`v1.0.2`) right-aligned in the bottom `HoverInfoBar` clear of parameter hover text and the 18×18 bottom-right window resize grip.

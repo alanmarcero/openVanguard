@@ -364,7 +364,7 @@ int main()
                         ++badFormatCount;
                 }
             }
-            check(badFormatCount == 0, "All openVanguard parameters format cleanly (no -0.0) and parse ValueFromString");
+            check(badFormatCount == 0, "All openValkyrie parameters format cleanly (no -0.0) and parse ValueFromString");
 
             // Scale Lock mid-hold change must release the originally triggered mapped note (zero stuck voices)
             auto pScale = std::make_unique<vanguard_plugin::OpenVanguardProcessor>(opts);
@@ -473,7 +473,7 @@ int main()
                     }
                 }
             }
-            check(roundTripFailures == 0, "Wave 3: 100% of openVanguard parameters round-trip within 1 quantized step");
+            check(roundTripFailures == 0, "Wave 3: 100% of openValkyrie parameters round-trip within 1 quantized step");
 
             // Bare unitless musical inputs ("0", "-6", "+12", "50", "C", "440", "1")
             check(proc->midiCc().applyTextValue(vanguard_plugin::pid::kMasterVolDb, "-6")

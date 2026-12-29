@@ -61,7 +61,7 @@ OpenVanguardProcessor::OpenVanguardProcessor(const ProcessorOptions &opts)
       opts_(opts),
       apvts_(*this, nullptr, "OpenVanguardParams", createParameterLayout()),
       midiCc_(apvts_),
-      patchManager_("openVanguard")
+      patchManager_("openValkyrie")
 {
     bindAllParams();
     unisonRefs_.bind(apvts_);
@@ -79,7 +79,7 @@ OpenVanguardProcessor::OpenVanguardProcessor(const ProcessorOptions &opts)
     }
 
     settings_.qwertyCaptureEnabled = (wrapperType == wrapperType_Standalone);
-    settings_.loadDefaults("openVanguard", settingsFile());
+    settings_.loadDefaults("openValkyrie", settingsFile());
     if (wrapperType != wrapperType_Standalone && !settings_.qwertyCaptureEnabled)
         settings_.qwertyCaptureEnabled = false;
 
@@ -112,7 +112,7 @@ OpenVanguardProcessor::OpenVanguardProcessor(const ProcessorOptions &opts)
     telemetryBuf_.publish(snap);
 
     if (!opts_.disableLastSession && opts_.isolatedDataDir == juce::File()) {
-        lastSession_ = std::make_unique<suite::LastSessionState>(*this, "openVanguard");
+        lastSession_ = std::make_unique<suite::LastSessionState>(*this, "openValkyrie");
         lastSession_->initialize();
     }
 }
@@ -957,7 +957,7 @@ void OpenVanguardProcessor::restoreCompactState(const juce::MemoryBlock &mb)
 
 void OpenVanguardProcessor::getStateInformation(juce::MemoryBlock &destData)
 {
-    juce::XmlElement root("OpenVanguardState");
+    juce::XmlElement root("OpenValkyrieState");
     root.setAttribute("version", 1);
     root.setAttribute("bankId", currentBankId());
     root.setAttribute("patchIdx", currentPatchIdx_);
@@ -1005,7 +1005,7 @@ void OpenVanguardProcessor::setStateInformation(const void *data, int sizeInByte
                 restored = true;
             }
         } else if (auto root = getXmlFromBinary(data, sizeInBytes)) {
-            if (root->hasTagName("OpenVanguardState")) {
+            if (root->hasTagName("OpenValkyrieState") || root->hasTagName("OpenVanguardState")) {
                 {
                     std::lock_guard<std::mutex> lk(bankMutex_);
                     const auto bid = root->getStringAttribute("bankId");
@@ -1126,7 +1126,7 @@ juce::File OpenVanguardProcessor::userBanksRoot() const
     if (settings_.userLibraryDir.isNotEmpty())
         return juce::File(settings_.userLibraryDir);
     return juce::File::getSpecialLocation(juce::File::userDocumentsDirectory)
-        .getChildFile("openVanguard")
+        .getChildFile("openValkyrie")
         .getChildFile("UserBanks");
 }
 
@@ -1855,7 +1855,7 @@ void OpenVanguardProcessor::pastePatchFromClipboard()
 juce::File OpenVanguardProcessor::renderPreviewWavFile()
 {
     const auto outWav = juce::File::getSpecialLocation(juce::File::tempDirectory)
-                            .getChildFile("openVanguard_Preview.wav");
+                            .getChildFile("openValkyrie_Preview.wav");
     outWav.deleteFile();
 
     constexpr double kSr = 44100.0;
@@ -1915,7 +1915,7 @@ juce::File OpenVanguardProcessor::renderPreviewWavFile()
 juce::File OpenVanguardProcessor::renderPatternMidiFile()
 {
     const auto outMid = juce::File::getSpecialLocation(juce::File::tempDirectory)
-                            .getChildFile("openVanguard_ArpPattern.mid");
+                            .getChildFile("openValkyrie_ArpPattern.mid");
     outMid.deleteFile();
 
     const auto patch = snapshotCurrentPatchFromApvts();
@@ -2010,7 +2010,7 @@ void OpenVanguardProcessor::applyExtendedSettings(const suite::ExtendedSettings 
 
 void OpenVanguardProcessor::saveDefaultSettings()
 {
-    settings_.saveDefaults("openVanguard", settingsFile());
+    settings_.saveDefaults("openValkyrie", settingsFile());
 }
 
 void OpenVanguardProcessor::setMasterVolumeDbFromUi(float db)

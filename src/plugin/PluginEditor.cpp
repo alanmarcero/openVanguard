@@ -44,8 +44,8 @@ OpenVanguardEditor::OpenVanguardEditor(OpenVanguardProcessor &processor)
     : AudioProcessorEditor(&processor),
       proc_(processor)
 {
-    setTitle("openVanguard Synthesizer");
-    setDescription("openVanguard 3-Oscillator Stereo Trancegate Synthesizer");
+    setTitle("openValkyrie Synthesizer");
+    setDescription("openValkyrie 3-Oscillator Stereo Trancegate Synthesizer");
     setOpaque(true);
     setWantsKeyboardFocus(true);
     setLookAndFeel(&laf_);
@@ -501,7 +501,7 @@ void OpenVanguardEditor::openSettingsDialog()
 
     const auto &ext = proc_.extendedSettings();
     settingsDialog_ = std::make_unique<suite::ExtendedSettingsDialog>(
-        ext, &proc_.midiCc(), &proc_.mtsClient(), hwInfo, std::move(cb), "openVanguard", caps);
+        ext, &proc_.midiCc(), &proc_.mtsClient(), hwInfo, std::move(cb), "openValkyrie", caps);
     settingsDialog_->setTheme(suite::ToolbarTheme::forTheme(ext.theme, vanguardBrandAccent(ext.theme)));
     stage_.addAndMakeVisible(*settingsDialog_);
     layoutStage();
@@ -572,7 +572,7 @@ void OpenVanguardEditor::browseExportFxbOrFxp(bool exportWholeBank, const juce::
     const juce::String baseTitle = exportWholeBank
         ? (bankId.isNotEmpty() ? proc_.patchManager().bankNameForId(bankId) : proc_.patchManager().bankNameForId(proc_.currentBankId()))
         : proc_.currentPatchName();
-    const juce::String defaultName = juce::File::createLegalFileName(baseTitle.isEmpty() ? "openVanguard_Bank" : baseTitle) + ext;
+    const juce::String defaultName = juce::File::createLegalFileName(baseTitle.isEmpty() ? "openValkyrie_Bank" : baseTitle) + ext;
     activeChooser_ = std::make_unique<juce::FileChooser>(
         exportWholeBank ? "Export 'VGRD' Bank (.fxb)" : "Export 'VGRD' Single Patch (.fxp)",
         juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile(defaultName),
@@ -595,8 +595,8 @@ void OpenVanguardEditor::browseExportFxbOrFxp(bool exportWholeBank, const juce::
 void OpenVanguardEditor::browseExportZipPack()
 {
     activeChooser_ = std::make_unique<juce::FileChooser>(
-        "Export openVanguard Soundbank Pack (.zip)",
-        juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("openVanguard_UserBanks.zip"),
+        "Export openValkyrie Soundbank Pack (.zip)",
+        juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile("openValkyrie_UserBanks.zip"),
         "*.zip");
     activeChooser_->launchAsync(
         juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles,

@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: MPL-2.0
-# openVanguard: 3-Oscillator Stereo Trancegate Synthesizer (VST3 / AU / LV2 / CLAP / Standalone)
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# openValkyrie: 3-Oscillator Stereo Trancegate Synthesizer (VST3 / AU / LV2 / CLAP / Standalone)
 cmake_minimum_required(VERSION 3.22)
 
 if(APPLE)
@@ -17,7 +17,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_
 file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" OPENVANGUARD_VERSION LIMIT_COUNT 1)
 string(STRIP "${OPENVANGUARD_VERSION}" OPENVANGUARD_VERSION)
 
-project(openVanguard VERSION ${OPENVANGUARD_VERSION} LANGUAGES C CXX)
+project(openValkyrie VERSION ${OPENVANGUARD_VERSION} LANGUAGES C CXX)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 17)
@@ -126,14 +126,14 @@ if(OPENVANGUARD_BUILD_PLUGIN OR OPENVANGUARD_BUILD_SHOT)
     endif()
 
     if(OPENVANGUARD_BUILD_PLUGIN)
-        juce_add_plugin(openVanguard
-            PRODUCT_NAME "openVanguard"
+        juce_add_plugin(openValkyrie
+            PRODUCT_NAME "openValkyrie"
             COMPANY_NAME "Alan Marcero"
-            COMPANY_WEBSITE "https://github.com/alanmarcero/openVanguard"
-            BUNDLE_ID "com.alanmarcero.openvanguard"
+            COMPANY_WEBSITE "https://github.com/alanmarcero/openValkyrie"
+            BUNDLE_ID "com.alanmarcero.openvalkyrie"
             PLUGIN_MANUFACTURER_CODE Amrc
             PLUGIN_CODE Ovgd
-            LV2URI "https://github.com/alanmarcero/openVanguard"
+            LV2URI "https://github.com/alanmarcero/openValkyrie"
             IS_SYNTH TRUE
             NEEDS_MIDI_INPUT TRUE
             NEEDS_MIDI_OUTPUT TRUE
@@ -146,16 +146,16 @@ if(OPENVANGUARD_BUILD_PLUGIN OR OPENVANGUARD_BUILD_SHOT)
             FORMATS ${_formats}
             ICON_BIG "${CMAKE_CURRENT_SOURCE_DIR}/assets/icon.png"
         )
-        target_sources(openVanguard PRIVATE ${OPENVANGUARD_PLUGIN_SOURCES})
-        target_include_directories(openVanguard PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-        target_compile_definitions(openVanguard PUBLIC
+        target_sources(openValkyrie PRIVATE ${OPENVANGUARD_PLUGIN_SOURCES})
+        target_include_directories(openValkyrie PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+        target_compile_definitions(openValkyrie PUBLIC
             JUCE_WEB_BROWSER=0
             JUCE_USE_CURL=0
             JUCE_VST3_CAN_REPLACE_VST2=0
             JUCE_REPORT_APP_USAGE=0
         )
-        openvanguard_apply_flags(openVanguard)
-        target_link_libraries(openVanguard
+        openvanguard_apply_flags(openValkyrie)
+        target_link_libraries(openValkyrie
             PRIVATE
                 vanguard_core
                 OpenVanguardAssets
@@ -167,10 +167,10 @@ if(OPENVANGUARD_BUILD_PLUGIN OR OPENVANGUARD_BUILD_SHOT)
                 juce::juce_recommended_config_flags
                 juce::juce_recommended_lto_flags
         )
-        openam_configure_audio_drivers(openVanguard)
-        openam_attach_low_latency_standalone(openVanguard "${CMAKE_CURRENT_SOURCE_DIR}/src/suite/LowLatencyStandaloneApp.cpp")
-        openam_add_clap_target(openVanguard "com.alanmarcero.openvanguard" instrument synthesizer polyphonic stereo)
-        openam_sign_macos_bundles(openVanguard)
+        openam_configure_audio_drivers(openValkyrie)
+        openam_attach_low_latency_standalone(openValkyrie "${CMAKE_CURRENT_SOURCE_DIR}/src/suite/LowLatencyStandaloneApp.cpp")
+        openam_add_clap_target(openValkyrie "com.alanmarcero.openvalkyrie" instrument synthesizer polyphonic stereo)
+        openam_sign_macos_bundles(openValkyrie)
     endif()
 
     set(OPENVANGUARD_APP_DEFS
@@ -181,7 +181,7 @@ if(OPENVANGUARD_BUILD_PLUGIN OR OPENVANGUARD_BUILD_SHOT)
         JUCE_STANDALONE_APPLICATION=1
         JucePlugin_Build_Standalone=0
         JUCE_MODAL_LOOPS_PERMITTED=1
-        JucePlugin_Name="openVanguard"
+        JucePlugin_Name="openValkyrie"
         JucePlugin_VersionString="${OPENVANGUARD_VERSION}"
         JucePlugin_IsSynth=1
         JucePlugin_WantsMidiInput=1
