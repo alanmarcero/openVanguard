@@ -43,7 +43,7 @@ SOFTWARE.
 ```
 
 ### 3. Shared Suite Headers (`MPL-2.0`, Secondary-Licensed Under `AGPL-3.0`)
-- Files under `src/suite/` (including `src/suite/SectionZoom.h`, `Copyright (C) 2026 swtdr34mz`) carry `SPDX-License-Identifier: MPL-2.0` and are combined into this Larger Work under **AGPL-3.0** pursuant to **Mozilla Public License 2.0 Section 3.3** (`https://mozilla.org/MPL/2.0/`).
+- Files under `src/suite/` and `cmake/OpenAMSuite.cmake` carry `SPDX-License-Identifier: MPL-2.0` and are combined into this Larger Work under **AGPL-3.0** pursuant to **Mozilla Public License 2.0 Section 3.3** (`https://mozilla.org/MPL/2.0/`).
 
 ### 4. Bundled Fonts (SIL Open Font License 1.1)
 - **Archivo** (`fonts/OFL-Archivo.txt`), **JetBrains Mono** (`fonts/OFL-JetBrainsMono.txt`), and **Jost** (`fonts/OFL-Jost.txt`) — Licensed under the SIL Open Font License 1.1.
