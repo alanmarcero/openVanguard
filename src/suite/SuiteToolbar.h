@@ -65,6 +65,7 @@ public:
         std::function<void()> onCopyAb;
         std::function<void()> onPanic;
         std::function<void(float db)> onMasterVolumeChanged;
+        std::function<void(juce::Component &, juce::Point<int>)> onMasterVolumeContextMenu;
         std::function<void(int mode)> onLimiterModeChanged;
         std::function<void(bool locked)> onMasterLockToggled;
         std::function<void()> onTogglePostFx;
@@ -117,6 +118,10 @@ public:
         volSlider_.onValueChange = [this]() {
             if (cb_.onMasterVolumeChanged)
                 cb_.onMasterVolumeChanged(static_cast<float>(volSlider_.getValue()));
+        };
+        volSlider_.onMenuClick = [this](const juce::MouseEvent &e) {
+            if (cb_.onMasterVolumeContextMenu)
+                cb_.onMasterVolumeContextMenu(volSlider_, e.getScreenPosition());
         };
         addAndMakeVisible(volSlider_);
 
@@ -446,12 +451,18 @@ private:
     struct NoMenuClick : Control
     {
         using Control::Control;
+        std::function<void(const juce::MouseEvent &)> onMenuClick;
         static bool isMenuClick(const juce::MouseEvent &e) { return e.mods.isPopupMenu() || e.mods.isAltDown(); }
         // Decide at mouseDown so a mid-drag modifier change cannot leave the control pressed.
         void mouseDown(const juce::MouseEvent &e) override
         {
             menuGesture_ = isMenuClick(e);
-            if (!menuGesture_) Control::mouseDown(e);
+            if (menuGesture_) {
+                if (onMenuClick)
+                    onMenuClick(e);
+                return;
+            }
+            Control::mouseDown(e);
         }
         void mouseDrag(const juce::MouseEvent &e) override { if (!menuGesture_) Control::mouseDrag(e); }
         void mouseUp(const juce::MouseEvent &e) override

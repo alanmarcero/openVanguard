@@ -1,5 +1,10 @@
 # Changelog
 
+## v1.1.1 (2026-12-30)
+
+- **Interactive MIDI Learn on Every Parameter**: Added top-level `MIDI Learn` / `Cancel MIDI Learn` and `MIDI Unlearn (CC N)` actions to single- and multi-parameter context menus with an editor-anchored status banner, Escape/click cancel, learned confirmation readout, and live hover-bar status.
+- **MIDI CC Routing & Control Coverage**: Wired `Engine Character` (`2004 Vintage` / `Modern HQ`), OLED Filter Cutoff/Resonance, and toolbar `Master Volume` controls to the parameter context menu; routed CC 0-119 through MIDI Learn and CC mappings before built-in handlers with immediate per-block parameter sync; and ignored channel mode messages (CC 120/121/123) during MIDI Learn while preserving Panic, Reset All Controllers, and All Notes Off.
+
 ## v1.1.0 (2026-12-28)
 
 - **Plugin & Repository Rename**: Renamed plugin, product targets, bundle identifiers, and faceplate branding to **`openValkyrie`** (`https://github.com/alanmarcero/openValkyrie`), retaining backwards-compatible state loading and `'VGRD'` `.fxb` / `.fxp` soundbank interoperability.

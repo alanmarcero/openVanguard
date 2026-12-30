@@ -75,6 +75,9 @@ OpenVanguardEditor::OpenVanguardEditor(OpenVanguardProcessor &processor)
             panel_->releasePerformanceInputs();
     };
     tbCb.onMasterVolumeChanged = [this](float db) { proc_.setMasterVolumeDbFromUi(db); };
+    tbCb.onMasterVolumeContextMenu = [this](juce::Component &, juce::Point<int> screenPos) {
+        showParamContextMenu(pid::kMasterVolDb, screenPos);
+    };
     tbCb.onLimiterModeChanged = [this](int mode) {
         auto s = proc_.extendedSettings();
         s.rt.limiterMode = std::clamp(mode, 0, 3);
@@ -127,7 +130,10 @@ OpenVanguardEditor::OpenVanguardEditor(OpenVanguardProcessor &processor)
     hooks.onHoverParam = [this](const juce::String &id, const juce::String &help) {
         updateHoverReadout(id, help);
     };
-    hooks.onHoverClear = [this]() { hoverBar_.clearInfo(); };
+    hooks.onHoverClear = [this]() {
+        if (!proc_.midiCc().isLearning())
+            hoverBar_.clearInfo();
+    };
     hooks.onUndoPush = [this](const juce::String &tag) { proc_.pushUndoSnapshot(tag); };
 
     panel_ = std::make_unique<vanguard_ui::VanguardPanel>(proc_, std::move(hooks));
@@ -305,11 +311,17 @@ void OpenVanguardEditor::showParamContextMenu(const juce::String &paramId, juce:
 
 void OpenVanguardEditor::updateHoverReadout(const juce::String &paramId, const juce::String &helpText)
 {
+    if (proc_.midiCc().isLearning()) {
+        hoverBar_.setInfo(proc_.midiCc().learningDisplayName(), {}, -1, false, true,
+                          "Listening for incoming MIDI CC (Esc or click banner to cancel)");
+        wasLearningHover_ = true;
+        return;
+    }
     auto *ranged = dynamic_cast<juce::RangedAudioParameter *>(proc_.apvts().getParameter(paramId));
     if (ranged == nullptr)
         return;
     hoverBar_.setInfo(ranged->getName(64),
-                      ranged->getCurrentValueAsText(),
+                      proc_.midiCc().formattedValueFor(paramId),
                       proc_.midiCc().assignment(paramId),
                       proc_.midiCc().isLocked(paramId),
                       proc_.midiCc().isLearning(paramId),
@@ -639,6 +651,18 @@ void OpenVanguardEditor::refreshFromProcessorNow()
 void OpenVanguardEditor::timerCallback()
 {
     proc_.syncPendingMidiProgramOnMessageThread();
+    if (hoverBar_.isVisible()) {
+        const bool isLearning = proc_.midiCc().isLearning();
+        if (isLearning) {
+            hoverBar_.setInfo(proc_.midiCc().learningDisplayName(), {}, -1, false, true,
+                              "Listening for incoming MIDI CC (Esc or click banner to cancel)");
+            wasLearningHover_ = true;
+        }
+        if (!isLearning && wasLearningHover_) {
+            wasLearningHover_ = false;
+            hoverBar_.clearInfo();
+        }
+    }
     refreshFromProcessorNow();
     syncQwertyKeys();
 }
@@ -730,6 +754,7 @@ bool OpenVanguardEditor::keyPressed(const juce::KeyPress &key)
     const bool modalOpen = juce::ModalComponentManager::getInstance()->getNumModalComponents() > 0;
 
     if (key == juce::KeyPress::escapeKey) {
+        if (proc_.midiCc().isLearning()) { proc_.midiCc().cancelLearn(); return true; }
         if (isSettingsOpen()) { closeSettingsDialog(); return true; }
         if (isPatchBrowserOpen()) { closePatchBrowser(); return true; }
         if (!textFocused && !modalOpen) {

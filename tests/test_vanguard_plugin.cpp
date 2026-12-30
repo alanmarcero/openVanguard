@@ -620,6 +620,61 @@ int main()
             audioThread.join();
             check(audioFinite.load(), "Concurrent processBlock + MIDI/CC + rapid 0.5x..2.0x resize/overlay stress produces 100% finite audio");
         }
+
+        // 14. Interactive MIDI Learn: CC 120/121/123 guard, CC 0-119 capture, immediate apply, flushHostNotification, unlearn
+        {
+            auto pLearn = std::make_unique<vanguard_plugin::OpenVanguardProcessor>(opts);
+            pLearn->prepareToPlay(48000.0, 256);
+            pLearn->loadInitPatch();
+            auto &ccMap = pLearn->midiCc();
+            juce::AudioBuffer<float> buf(2, 256);
+
+            const float beforeHz = pLearn->snapshotCurrentPatchFromApvts().filter.cutoffHz;
+            ccMap.startLearn(vanguard_plugin::pid::kFltCutoff);
+            check(ccMap.isLearning(vanguard_plugin::pid::kFltCutoff) && ccMap.learningDisplayName() == "Filter Cutoff",
+                  "MIDI Learn arms flt_cutoff with display name");
+
+            juce::MidiBuffer modeMidi;
+            modeMidi.addEvent(juce::MidiMessage::noteOn(1, 60, static_cast<juce::uint8>(110)), 0);
+            modeMidi.addEvent(juce::MidiMessage::controllerEvent(1, 123, 0), 32);
+            modeMidi.addEvent(juce::MidiMessage::controllerEvent(1, 121, 0), 64);
+            modeMidi.addEvent(juce::MidiMessage::controllerEvent(1, 120, 0), 96);
+            pLearn->processBlock(buf, modeMidi);
+            check(ccMap.isLearning(vanguard_plugin::pid::kFltCutoff) && ccMap.assignment(vanguard_plugin::pid::kFltCutoff) == -1,
+                  "CC 120/121/123 never hijack armed MIDI Learn");
+            check(pLearn->readTelemetry().engine.activeVoices == 0,
+                  "CC 120/123 still silence notes while MIDI Learn is armed");
+
+            // Capture CC 0 (Bank Select MSB) cleanly and apply immediately without swallowing it
+            juce::MidiBuffer learnMidi;
+            learnMidi.addEvent(juce::MidiMessage::controllerEvent(1, 0, 12), 0);
+            pLearn->processBlock(buf, learnMidi);
+            check(!ccMap.isLearning() && ccMap.assignment(vanguard_plugin::pid::kFltCutoff) == 0,
+                  "MIDI Learn captures CC 0 through processBlock");
+            const float afterHz = pLearn->snapshotCurrentPatchFromApvts().filter.cutoffHz;
+            check(afterHz < beforeHz * 0.5f,
+                  "Captured CC 0 value (12) immediately updates flt_cutoff in processBlock");
+            check(ccMap.flushHostNotification() && !ccMap.flushHostNotification(),
+                  "flushHostNotification fires once after MIDI Learn capture");
+
+            // Capture CC 1 (Mod Wheel) without double-triggering rtModWheel7_
+            ccMap.startLearn(vanguard_plugin::pid::kFltReso);
+            juce::MidiBuffer modLearnMidi;
+            modLearnMidi.addEvent(juce::MidiMessage::controllerEvent(1, 1, 100), 0);
+            pLearn->processBlock(buf, modLearnMidi);
+            check(ccMap.assignment(vanguard_plugin::pid::kFltReso) == 1 && pLearn->readTelemetry().modWheel7 == 0,
+                  "Learning CC 1 binds flt_reso without double-triggering Mod Wheel");
+
+            // Unlearn removes CC 0 binding
+            ccMap.assignCc(vanguard_plugin::pid::kFltCutoff, -1);
+            ccMap.assignCc(vanguard_plugin::pid::kFltReso, -1);
+            juce::MidiBuffer postUnlearn;
+            postUnlearn.addEvent(juce::MidiMessage::controllerEvent(1, 0, 127), 0);
+            pLearn->processBlock(buf, postUnlearn);
+            check(ccMap.assignment(vanguard_plugin::pid::kFltCutoff) == -1
+                  && std::abs(pLearn->snapshotCurrentPatchFromApvts().filter.cutoffHz - beforeHz) < 1.0f,
+                  "Unlearn clears CC 0 binding and restores host cutoff");
+        }
     }
 
     tmpDir.deleteRecursively();

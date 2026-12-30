@@ -72,6 +72,8 @@ VanguardPanel::VanguardPanel(vanguard_plugin::OpenVanguardProcessor &proc, Contr
     // --- Row 0: Character Pills, Glass OLED Display, Analog Unison Module ---
     charVintageBtn_ = makeToggle({}, "2004 VINTAGE", "Engine Character: 2004 Vintage crisp wavetable grit");
     charModernBtn_ = makeToggle({}, "MODERN HQ", "Engine Character: Modern HQ bandlimited anti-aliased synthesis");
+    charVintageBtn_->setContextMenuParamId(vanguard_plugin::pid::kOscCharacter);
+    charModernBtn_->setContextMenuParamId(vanguard_plugin::pid::kOscCharacter);
     charVintageBtn_->onClick = [this]() { setCharacterMode(0); };
     charModernBtn_->onClick = [this]() { setCharacterMode(1); };
 

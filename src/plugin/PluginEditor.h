@@ -91,6 +91,7 @@ private:
     bool inResizeGuard_ = false;
     bool dragOver_ = false;
     bool browserAuditionActive_ = false;
+    bool wasLearningHover_ = false;
     std::array<bool, 25> qwertyDown_{};
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(OpenVanguardEditor)

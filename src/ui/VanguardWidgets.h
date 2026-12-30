@@ -390,6 +390,8 @@ public:
         syncFromParam();
     }
 
+    void setContextMenuParamId(const juce::String &paramId) { menuParamId_ = paramId; }
+
     void syncFromParam()
     {
         if (param_ == nullptr)
@@ -438,8 +440,9 @@ public:
 
     void mouseEnter(const juce::MouseEvent &e) override
     {
-        if (hooks_.onHoverParam && paramId_.isNotEmpty())
-            hooks_.onHoverParam(paramId_, helpText_);
+        const auto &activeId = paramId_.isNotEmpty() ? paramId_ : menuParamId_;
+        if (hooks_.onHoverParam && activeId.isNotEmpty())
+            hooks_.onHoverParam(activeId, helpText_);
         juce::TextButton::mouseEnter(e);
     }
 
@@ -454,8 +457,9 @@ public:
     {
         menuGesture_ = e.mods.isPopupMenu() || e.mods.isAltDown();
         if (menuGesture_) {
-            if (paramId_.isNotEmpty() && hooks_.onContextMenu)
-                hooks_.onContextMenu(paramId_, e.getScreenPosition());
+            const auto &activeId = paramId_.isNotEmpty() ? paramId_ : menuParamId_;
+            if (activeId.isNotEmpty() && hooks_.onContextMenu)
+                hooks_.onContextMenu(activeId, e.getScreenPosition());
             return;
         }
         if (param_ != nullptr) {
@@ -489,6 +493,7 @@ private:
     vanguard_plugin::OpenVanguardProcessor &proc_;
     ControlInteractionHooks hooks_;
     juce::String paramId_;
+    juce::String menuParamId_;
     juce::String helpText_;
     juce::RangedAudioParameter *param_ = nullptr;
     bool danger_ = false;
@@ -897,8 +902,9 @@ public:
         if (!filterRect_.contains(e.position))
             return;
         if (e.mods.isPopupMenu() || e.mods.isAltDown()) {
-            if (hooks_.onContextMenu)
-                hooks_.onContextMenu(vanguard_plugin::pid::kFltCutoff, e.getScreenPosition());
+            const auto sp = e.getScreenPosition();
+            proc_.midiCc().showMenu({vanguard_plugin::pid::kFltCutoff, vanguard_plugin::pid::kFltReso},
+                                    *this, juce::Rectangle<int>(sp.x, sp.y, 1, 1));
             return;
         }
         draggingFilter_ = true;

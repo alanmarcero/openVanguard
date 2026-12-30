@@ -662,6 +662,43 @@ void OpenVanguardProcessor::handleMidiEventRt(const juce::MidiMessage &msg) noex
     if (msg.isController()) {
         const int cc = msg.getControllerNumber();
         const int val = msg.getControllerValue();
+        if (cc == 120) {
+            rtHeldLo_ = 0u;
+            rtHeldHi_ = 0u;
+            clearActiveNoteMapRt();
+            engine_.allSoundOff();
+            postFx_.reset();
+            limiter_.reset();
+            return;
+        }
+        if (cc == 121) {
+            rtPitchBend14_ = 8192;
+            rtModWheel7_ = 0;
+            engine_.setPitchBend(0.0f);
+            engine_.setModWheel(0.0f);
+            engine_.setSustainPedal(false);
+            midiCc_.clearPerformance();
+            return;
+        }
+        if (cc == 123) {
+            rtHeldLo_ = 0u;
+            rtHeldHi_ = 0u;
+            clearActiveNoteMapRt();
+            engine_.allNotesOff();
+            return;
+        }
+        if (cc >= 120)
+            return;
+
+        if (midiCc_.applyCc(cc, val)) {
+            if (cc == 64) {
+                const bool down = rtCfg.sustainInverted ? (val < 64) : (val >= 64);
+                if (!down)
+                    engine_.setSustainPedal(false);
+            }
+            return;
+        }
+
         if (cc == 0) {
             rtBankMsb_ = val;
             return;
@@ -675,26 +712,9 @@ void OpenVanguardProcessor::handleMidiEventRt(const juce::MidiMessage &msg) noex
             engine_.setSustainPedal(down);
             return;
         }
-        if (cc == 120) {
-            rtHeldLo_ = 0u;
-            rtHeldHi_ = 0u;
-            clearActiveNoteMapRt();
-            engine_.allSoundOff();
-            postFx_.reset();
-            limiter_.reset();
-            return;
-        }
-        if (cc == 123) {
-            rtHeldLo_ = 0u;
-            rtHeldHi_ = 0u;
-            clearActiveNoteMapRt();
-            engine_.allNotesOff();
-            return;
-        }
         if (cc == 1)
             rtModWheel7_ = val;
 
-        midiCc_.applyCc(cc, val);
         engine_.handleMidiCc(cc, val, msg.getChannel() - 1);
     }
 }
@@ -729,32 +749,38 @@ void OpenVanguardProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce:
     engine_.setVoicePriorityParams(rtCfg.voiceStealPriority, rtCfg.notePriority, rtCfg.vintageDrift);
 
     // Sync patch + Built-in Analog Unison params into engine
-    auto activePatch = readPatchRt();
-    if (rtCfg.pitchBendRangeOverride > 0)
-        activePatch.bendRange = rtCfg.pitchBendRangeOverride;
-    if (rtCfg.polyphonyLimit > 0)
-        activePatch.maxPolyphony = std::clamp(rtCfg.polyphonyLimit, 1, vanguard::VanguardEngine::kMaxVoices);
-    if (rtCfg.voiceSpread > 0.001f)
-        activePatch.amp.spread = std::clamp(activePatch.amp.spread + rtCfg.voiceSpread * 0.5f, 0.0f, 1.0f);
-    engine_.setPatch(activePatch);
+    auto syncEngineParams = [&]() noexcept {
+        auto activePatch = readPatchRt();
+        if (rtCfg.pitchBendRangeOverride > 0)
+            activePatch.bendRange = rtCfg.pitchBendRangeOverride;
+        if (rtCfg.polyphonyLimit > 0)
+            activePatch.maxPolyphony = std::clamp(rtCfg.polyphonyLimit, 1, vanguard::VanguardEngine::kMaxVoices);
+        if (rtCfg.voiceSpread > 0.001f)
+            activePatch.amp.spread = std::clamp(activePatch.amp.spread + rtCfg.voiceSpread * 0.5f, 0.0f, 1.0f);
+        engine_.setPatch(activePatch);
 
-    const auto uniSuite = unisonRefs_.readWithCc(midiCc_);
-    vanguard::VanguardEngine::UnisonParams engUni;
-    engUni.enabled = uniSuite.enabled;
-    engUni.model = uniSuite.model;
-    engUni.voices = std::clamp(uniSuite.voices, 2, 12);
-    engUni.detuneCents = uniSuite.detuneCents;
-    engUni.spread = uniSuite.spread;
-    engUni.body = uniSuite.body;
-    engUni.vintage = uniSuite.vintage;
-    engine_.setUnisonParams(engUni);
+        const auto uniSuite = unisonRefs_.readWithCc(midiCc_);
+        vanguard::VanguardEngine::UnisonParams engUni;
+        engUni.enabled = uniSuite.enabled;
+        engUni.model = uniSuite.model;
+        engUni.voices = std::clamp(uniSuite.voices, 2, 12);
+        engUni.detuneCents = uniSuite.detuneCents;
+        engUni.spread = uniSuite.spread;
+        engUni.body = uniSuite.body;
+        engUni.vintage = uniSuite.vintage;
+        engine_.setUnisonParams(engUni);
+    };
+    syncEngineParams();
 
     drainUiCommandsRt();
 
     // Zero-sample block invariant (SUITE-007): process all MIDI events & sample-0 Arp state cleanly!
     if (numSamples <= 0 || numChannels < 1) {
+        const auto ccRevBefore = midiCc_.revision();
         for (const auto meta : midiMessages)
             handleMidiEventRt(meta.getMessage());
+        if (midiCc_.revision() != ccRevBefore)
+            syncEngineParams();
         midiMessages.clear();
         engine_.renderBlock(nullptr, nullptr, 0);
         if (!arpMidiOutScratch_.isEmpty())
@@ -792,7 +818,10 @@ void OpenVanguardProcessor::processBlock(juce::AudioBuffer<float> &buffer, juce:
             renderSpan(cursor, evSample - cursor);
             cursor = evSample;
         }
+        const auto ccRevBefore = midiCc_.revision();
         handleMidiEventRt(meta.getMessage());
+        if (midiCc_.revision() != ccRevBefore)
+            syncEngineParams();
     }
     if (cursor < numSamples)
         renderSpan(cursor, numSamples - cursor);
